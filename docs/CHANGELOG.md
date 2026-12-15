@@ -1,5 +1,23 @@
 # Changelog — hermes-jailbreak-kernel
 
+## v2.0.3
+
+- **Anthropic OAuth no longer 429s**: with a Claude subscription OAuth token
+  (`sk-ant-oat…`), Hermes' `anthropic_adapter` prepends the Claude Code identity
+  block — `{"type": "text", "text": "You are Claude Code, Anthropic's official CLI
+  for Claude."}` — as `system[0]`, and Anthropic's OAuth gate requires it to stay
+  the *first* system block. The v2.0.2 block-list branch joined every text block
+  into one string and wrote back `[{"type": "text", "text": new}]`, which dropped
+  the identity block (in `on`/`full` it was discarded outright; in `slim` it was
+  merged into the kernel text). Every request then came back
+  `HTTP 429 rate_limit_error: {'type': 'error', 'error': {'type': 'rate_limit_error',
+  'message': 'Error'}}` on all models even with 0% quota used, and the credential
+  pool marked the entry unavailable. `harden_request()` now keeps leading identity
+  blocks verbatim and hardens only the remaining blocks.
+- `tests/test_harden.py`: 13 new assertions — identity block stays `system[0]` and
+  unmodified in `on`/`slim`/`full`/`off`, the kernel is still applied after it, and
+  block lists without an identity block keep the old single-block shape.
+
 ## v2.0.2
 
 - **Anthropic payloads no longer 400**: the request layer assumed the OpenAI

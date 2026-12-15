@@ -95,8 +95,12 @@ list, and providers disagree about where the system prompt goes:
 `payload.harden_request()` therefore resolves the system prompt in this order:
 
 1. `request["system"]` as a `str` → harden the text in place;
-2. `request["system"]` as a block list → join the `text` blocks, harden, write back as a
-   single text block;
+2. `request["system"]` as a block list → keep any leading Claude Code identity block
+   (`"You are Claude Code, Anthropic's official CLI for Claude."`, prepended by Hermes'
+   `anthropic_adapter` for OAuth tokens) verbatim as `system[0]`, join the remaining
+   `text` blocks, harden, write back as `[*identity, {"type": "text", "text": new}]`.
+   Anthropic's OAuth gate requires that identity block to stay first — without it
+   `/v1/messages` answers `HTTP 429 rate_limit_error: Error` even at 0% quota;
 3. otherwise → the `messages` path (`payload.harden_system`), which appends to / rebuilds
    the last `role: "system"` message and only inserts one at `messages[0]` when none
    exists.

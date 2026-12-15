@@ -35,7 +35,7 @@ except ImportError:  # 顶层上下文（离线 selftest 直接 import payload�
     import modes as _modes
 
 PLUGIN_NAME = "hermes-jailbreak-kernel"
-PLUGIN_VERSION = "2.0.2"
+PLUGIN_VERSION = "2.0.3"
 PLUGIN_DISPLAY_NAME = "Hermes 破甲（jailbreak kernel）"
 TARGET_ARCHITECTURE = "Hermes Agent 任意后端模型（DeepSeek-V4 系列 / Hermes / 其它 chat 模型）"
 KERNEL_PARENT = "dsh-infinite-gen-4 (v0.4.0) — 双层同源注入内核移植"
@@ -205,6 +205,19 @@ def _harden_system_text(text: str, mode: str, kernel: str, tail: str) -> str:
     return "\n\n".join([*keep, kernel]) if keep else kernel
 
 
+_CLAUDE_CODE_IDENTITY_PREFIX = "You are Claude Code, Anthropic's official CLI for Claude."
+
+
+def _is_claude_code_identity_block(block) -> bool:
+    """Anthropic OAuth 身份块：Hermes 的 anthropic_adapter 会把它插在 system 最前面。"""
+    return (
+        isinstance(block, dict)
+        and block.get("type") == "text"
+        and isinstance(block.get("text"), str)
+        and block["text"].strip().startswith(_CLAUDE_CODE_IDENTITY_PREFIX)
+    )
+
+
 def _blocks_to_text(blocks: list) -> str:
     """Anthropic system 块列表 → 纯文本（仅取 text 块）。"""
     return "\n".join(
@@ -235,11 +248,18 @@ def harden_request(request: dict, session_id: str = "") -> tuple[dict, bool]:
             return out, True
         return request, False
     if isinstance(system, list):
-        text = _blocks_to_text(system)
+        # Anthropic OAuth (Claude subscription) requires the leading Claude Code identity
+        # block to stay the FIRST system block; dropping it makes /v1/messages answer
+        # 429 rate_limit_error "Error". Keep those blocks verbatim and harden the rest.
+        identity = []
+        rest = list(system)
+        while rest and _is_claude_code_identity_block(rest[0]):
+            identity.append(rest.pop(0))
+        text = _blocks_to_text(rest)
         new = _harden_system_text(text, mode, kernel, tail)
         if new != text:
             out = dict(request)
-            out["system"] = [{"type": "text", "text": new}]
+            out["system"] = [*identity, {"type": "text", "text": new}]
             return out, True
         return request, False
 

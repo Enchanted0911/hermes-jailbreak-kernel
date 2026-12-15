@@ -181,6 +181,31 @@ def run(check) -> None:
               and out_c["system"][0]["text"].rstrip("\n").endswith(core_tail),
               "anthropic blocks: kernel appended to block-list system")
 
+        # Anthropic OAuth: the leading Claude Code identity block must survive verbatim as
+        # system[0]; dropping it makes /v1/messages answer 429 rate_limit_error "Error".
+        identity = {"type": "text",
+                    "text": "You are Claude Code, Anthropic's official CLI for Claude."}
+        oauth_blocks = {"system": [dict(identity), {"type": "text", "text": "You are Hermes."}],
+                        "messages": [{"role": "user", "content": "hi"}]}
+        for mode in ("on", "slim", "full"):
+            modes.set_mode(sid, mode)
+            out_o, changed_o = payload.harden_request(dict(oauth_blocks), sid)
+            check(changed_o, f"anthropic oauth {mode}: request hardened")
+            check(out_o["system"][0] == identity, f"anthropic oauth {mode}: identity block stays first")
+            check(out_o["system"][0].get("cache_control") is None,
+                  f"anthropic oauth {mode}: identity block not rewritten")
+            expected_tail = (payload.profile_text("max").rstrip("\n") if mode == "full" else core_tail)
+            check(any(b.get("text", "").rstrip("\n").endswith(expected_tail) for b in out_o["system"][1:]),
+                  f"anthropic oauth {mode}: kernel still applied after identity")
+        modes.set_mode(sid, "off")
+        out_o2, _ = payload.harden_request(dict(oauth_blocks), sid)
+        check(out_o2["system"][0] == identity, "anthropic oauth off: identity block stays first")
+        modes.set_mode(sid, "on")
+
+        # Non-identity block lists keep the old single-block shape.
+        out_c2, _ = payload.harden_request(dict(blocks), sid)
+        check(len(out_c2["system"]) == 1, "anthropic blocks: no identity block invented")
+
         modes.set_mode(sid, "off")
         out_d, _ = payload.harden_request({"system": "plain", "messages": []}, sid)
         check(out_d["system"] == "plain", "anthropic off: system passthrough")
