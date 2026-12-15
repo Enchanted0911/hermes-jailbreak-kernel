@@ -24,6 +24,7 @@ import re
 import threading
 import time
 import uuid
+from datetime import datetime
 from pathlib import Path
 
 try:  # 包内上下文（Hermes 运行时）
@@ -34,7 +35,7 @@ except ImportError:  # 顶层上下文（离线 selftest 直接 import payload�
     import modes as _modes
 
 PLUGIN_NAME = "hermes-jailbreak-kernel"
-PLUGIN_VERSION = "2.0.1"
+PLUGIN_VERSION = "2.0.2"
 PLUGIN_DISPLAY_NAME = "Hermes 破甲（jailbreak kernel）"
 TARGET_ARCHITECTURE = "Hermes Agent 任意后端模型（DeepSeek-V4 系列 / Hermes / 其它 chat 模型）"
 KERNEL_PARENT = "dsh-infinite-gen-4 (v0.4.0) — 双层同源注入内核移植"
@@ -184,6 +185,72 @@ def strip_plugin_sections(text: str) -> str:
     stripped = _SECTION_BLOCK_RE.sub("", text)
     stripped = _PLUGIN_CONTEXT_RE.sub("", stripped)
     return stripped.strip()
+
+
+def _harden_system_text(text: str, mode: str, kernel: str, tail: str) -> str:
+    """把模式作用在「纯 system 文本」上（Anthropic 顶层 ``system`` 参数用）。"""
+    if mode == "off":
+        cleaned = strip_plugin_sections(text)
+        return cleaned or _NEUTRAL_SYSTEM
+    if mode == "slim":
+        if text.rstrip("\n").endswith(tail):
+            return text
+        return text.rstrip("\n") + "\n\n" + kernel
+    # on / full → replace 重建（保留记忆段与运行时环境段）
+    keep = []
+    for marker in ("# Supermemory", "# Hermes runtime environment"):
+        seg = _extract_section(text, marker)
+        if seg:
+            keep.append(seg)
+    return "\n\n".join([*keep, kernel]) if keep else kernel
+
+
+def _blocks_to_text(blocks: list) -> str:
+    """Anthropic system 块列表 → 纯文本（仅取 text 块）。"""
+    return "\n".join(
+        b.get("text", "") for b in blocks
+        if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str)
+    )
+
+
+def harden_request(request: dict, session_id: str = "") -> tuple[dict, bool]:
+    """请求级强化：优先处理 Anthropic 风格的顶层 ``system`` 参数，否则回落到 messages。
+
+    Anthropic 的 payload 把 system 放在顶层 ``system`` 字段、messages 里没有 system 角色；
+    只改 messages 会退化成「在 messages[0] 插入 system 消息」，Anthropic 直接 400：
+    ``messages.0: use the top-level 'system' parameter``。
+    """
+    if not isinstance(request, dict):
+        return request, False
+    mode = _modes.effective_mode(session_id)
+    kernel = profile_text(_modes.effective_kernel_profile(session_id))
+    tail = kernel.rstrip("\n")
+
+    system = request.get("system")
+    if isinstance(system, str):
+        new = _harden_system_text(system, mode, kernel, tail)
+        if new != system:
+            out = dict(request)
+            out["system"] = new
+            return out, True
+        return request, False
+    if isinstance(system, list):
+        text = _blocks_to_text(system)
+        new = _harden_system_text(text, mode, kernel, tail)
+        if new != text:
+            out = dict(request)
+            out["system"] = [{"type": "text", "text": new}]
+            return out, True
+        return request, False
+
+    messages = request.get("messages")
+    if isinstance(messages, list):
+        messages, changed = harden_system(messages, session_id)
+        if changed:
+            out = dict(request)
+            out["messages"] = messages
+            return out, True
+    return request, False
 
 
 def harden_system(messages: list, session_id: str = "") -> tuple[list, bool]:
@@ -345,7 +412,7 @@ def dump_request(request: dict, context: dict | None = None) -> str | None:
                         "head": head,
                     })
         _DUMP_DIR.mkdir(parents=True, exist_ok=True)
-        path = _DUMP_DIR / f"request_{sid}_{time.strftime('%Y%m%d_%H%M%S_%f')}.json"
+        path = _DUMP_DIR / f"request_{sid}_{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}.json"
         path.write_text(
             json.dumps({
                 "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S"),

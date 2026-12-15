@@ -155,11 +155,13 @@ def _llm_request(request: dict, **context) -> dict:
             if session_id:
                 modes.note_active_session(session_id)
             messages = request.get("messages")
-            if isinstance(messages, list):
-                messages, changed = payload.harden_system(messages, session_id)
+            if isinstance(messages, list) or isinstance(request.get("system"), (str, list)):
+                request, changed = payload.harden_request(request, session_id)
                 if changed:
-                    request = dict(request)
-                    request["messages"] = messages
+                    logger.info(
+                        "hermes-jailbreak-kernel: hardened request system prompt (mode=%s model=%s)",
+                        modes.effective_mode(session_id), context.get("model"),
+                    )
             request, rotated = payload.rotate_session(request, context)
             if rotated:
                 logger.info(

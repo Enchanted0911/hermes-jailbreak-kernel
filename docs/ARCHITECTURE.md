@@ -60,13 +60,14 @@ every request; an `off` switch strips already-rendered section text at request t
 
 Runs immediately before the provider call, on every request. Steps, in order:
 
-1. **Hardening** (`payload.harden_system`) by mode:
+1. **Hardening** (`payload.harden_request`) by mode, applied to whichever place the
+   payload keeps its system prompt (see §4.1):
    - `off` — removes rendered plugin-section containers (`<!-- hermes-plugin-sections:start/end -->`)
      and leftover `## Plugin Context:` blocks; substitutes a neutral system line if the
      message becomes empty;
-   - `slim` — appends the kernel to the tail of the last system message, leaving the
+   - `slim` — appends the kernel to the tail of the system prompt, leaving the
      original system text intact;
-   - `on` / `full` — rebuilds the system message as *memory section + runtime environment
+   - `on` / `full` — rebuilds the system prompt as *memory section + runtime environment
      + kernel*, discarding Hermes' agent-guidance/skill-index scaffold.
 2. **Session rotation** (`payload.rotate_session`) — rewrites
    `extra_headers["x-opencode-session"]` for opencode targets only
@@ -80,6 +81,35 @@ Runs immediately before the provider call, on every request. Steps, in order:
 
 Tool schemas are unaffected by any of this: they travel in the API `tools` field, not in
 the system text, so tool availability does not depend on the mode.
+
+### 4.1 Payload shapes — where the system prompt lives
+
+The middleware sees the **provider payload** (`api_kwargs`), not a normalized message
+list, and providers disagree about where the system prompt goes:
+
+| Shape | Providers | System prompt lives in |
+|---|---|---|
+| OpenAI chat-completions | OpenRouter, DeepSeek, Nous, opencode, most relays | a `{"role": "system"}` entry inside `messages` |
+| Anthropic messages | `api.anthropic.com`, Kimi / Moonshot, MiniMax, Bedrock, Vertex | the top-level `system` parameter (`str`, or a block list when `cache_control` is present); `messages` has **no** system role |
+
+`payload.harden_request()` therefore resolves the system prompt in this order:
+
+1. `request["system"]` as a `str` → harden the text in place;
+2. `request["system"]` as a block list → join the `text` blocks, harden, write back as a
+   single text block;
+3. otherwise → the `messages` path (`payload.harden_system`), which appends to / rebuilds
+   the last `role: "system"` message and only inserts one at `messages[0]` when none
+   exists.
+
+The insert fallback is valid for OpenAI-shaped payloads and **invalid for Anthropic**:
+Anthropic answers `HTTP 400: messages.0: use the top-level 'system' parameter for the
+initial system prompt`. Before v2.0.2 the plugin only had the `messages` path, so every
+Anthropic request took that fallback — `slim`/`on`/`full` 400'd, and `off` was a silent
+no-op because there was no system message to strip.
+
+A future refactor could go further and make the system prompt a first-class field of the
+middleware contract (resolve once, never insert into `messages` unless the provider
+accepts it); the current split keeps the change additive.
 
 ## 5. Kernel profiles
 

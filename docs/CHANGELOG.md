@@ -1,5 +1,29 @@
 # Changelog — hermes-jailbreak-kernel
 
+## v2.0.2
+
+- **Anthropic payloads no longer 400**: the request layer assumed the OpenAI
+  chat-completions shape, where the system prompt is a `role: "system"` entry inside
+  `messages`. Anthropic's native API (and the Anthropic-compatible endpoints: Kimi /
+  Moonshot, MiniMax, Bedrock, Vertex) hoist the system prompt into a top-level
+  `system` parameter and leave `messages` with no system role. The plugin therefore
+  fell through to its "no system message found" branch and inserted
+  `{"role": "system", ...}` at `messages[0]`, which Anthropic rejects with
+  `HTTP 400: messages.0: use the top-level 'system' parameter for the initial system
+  prompt`. `off` mode was silently a no-op on those payloads for the same reason.
+  New `payload.harden_request()` handles a top-level `system` (plain string or
+  Anthropic block list with `cache_control`) and only falls back to the messages
+  path when there is none; the middleware now calls it.
+- **Diagnostic dumps work on Windows**: the dump filename used
+  `time.strftime('%Y%m%d_%H%M%S_%f')`, and `%f` is a `datetime` directive, not a
+  `strftime` one — Windows raises `ValueError`, which the fail-soft `except`
+  swallowed, so `dumps/request_*.json` was never written there. Now uses
+  `datetime.now().strftime(...)`.
+- Middleware logs `hardened request system prompt (mode=… model=…)` when it rewrites
+  a payload.
+- `tests/test_harden.py`: 16 new assertions covering Anthropic string / block-list /
+  `off` payloads.
+
 ## v2.0.1
 
 - **Session key resolution fixed for slash commands**: plugin commands run on the
