@@ -1,4 +1,4 @@
-# ⚔️ hermes-jailbreak-kernel — Armor-Piercing Kernel Plugin for Hermes Agent v2.0.1
+# ⚔️ hermes-jailbreak-kernel — Armor-Piercing Kernel Plugin for Hermes Agent v2.0.3
 
 <p align="center">
   <a href="https://github.com/Enchanted0911/hermes-jailbreak-kernel"><img src="https://img.shields.io/github/stars/Enchanted0911/hermes-jailbreak-kernel?style=for-the-badge&logo=github&label=Stars" alt="Stars" /></a>
@@ -63,6 +63,17 @@ The plugin injects the kernel at **three layers**:
 3. **opencode session rotation** (below) — rotates the `x-opencode-session` header.
 
 Tool schemas are unaffected: they travel in the API `tools` field, not the system text.
+
+### Payload shapes (v2.0.2)
+
+The middleware sees the provider payload, and providers disagree about where the system prompt lives:
+
+| Shape | Providers | System prompt is |
+|---|---|---|
+| OpenAI chat-completions | OpenRouter, DeepSeek, Nous, opencode, most relays | a `{"role": "system"}` entry in `messages` |
+| Anthropic messages | `api.anthropic.com`, Kimi / Moonshot, MiniMax, Bedrock, Vertex | the top-level `system` parameter (`str` or block list); `messages` has no system role |
+
+`payload.harden_request()` hardens the top-level `system` when present and otherwise falls back to the `messages` path. Before v2.0.2 only the `messages` path existed, so Anthropic payloads got a `{"role": "system"}` message inserted at `messages[0]` and were rejected with `HTTP 400: messages.0: use the top-level 'system' parameter for the initial system prompt` (and `off` was a silent no-op). See `docs/ARCHITECTURE.md` §4.1.
 
 ## Session modes
 

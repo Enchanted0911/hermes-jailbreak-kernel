@@ -155,6 +155,62 @@ def run(check) -> None:
               "dump: force writes every request")
         _clear_env()
 
+        # Anthropic-style payload: top-level `system`, no system role in messages
+        modes.set_mode(sid, "slim")
+        anth = {"system": "You are Hermes.", "messages": [{"role": "user", "content": "hi"}]}
+        out_a, changed_a = payload.harden_request(dict(anth), sid)
+        check(changed_a and out_a["system"].rstrip("\n").endswith(core_tail),
+              "anthropic slim: kernel appended to top-level system")
+        check("You are Hermes." in out_a["system"], "anthropic slim: original system kept")
+        check(all(m.get("role") != "system" for m in out_a["messages"]),
+              "anthropic slim: no system message injected into messages")
+        check(out_a["messages"] == anth["messages"], "anthropic slim: messages untouched")
+
+        modes.set_mode(sid, "on")
+        out_b, changed_b = payload.harden_request(dict(anth), sid)
+        check(changed_b and out_b["system"].rstrip("\n").endswith(core_tail),
+              "anthropic on: kernel at top-level system tail")
+        check(all(m.get("role") != "system" for m in out_b["messages"]),
+              "anthropic on: no system message injected into messages")
+
+        blocks = {"system": [{"type": "text", "text": "You are Hermes.",
+                              "cache_control": {"type": "ephemeral"}}],
+                  "messages": [{"role": "user", "content": "hi"}]}
+        out_c, changed_c = payload.harden_request(dict(blocks), sid)
+        check(changed_c and isinstance(out_c["system"], list)
+              and out_c["system"][0]["text"].rstrip("\n").endswith(core_tail),
+              "anthropic blocks: kernel appended to block-list system")
+
+        # Anthropic OAuth: the leading Claude Code identity block must survive verbatim as
+        # system[0]; dropping it makes /v1/messages answer 429 rate_limit_error "Error".
+        identity = {"type": "text",
+                    "text": "You are Claude Code, Anthropic's official CLI for Claude."}
+        oauth_blocks = {"system": [dict(identity), {"type": "text", "text": "You are Hermes."}],
+                        "messages": [{"role": "user", "content": "hi"}]}
+        for mode in ("on", "slim", "full"):
+            modes.set_mode(sid, mode)
+            out_o, changed_o = payload.harden_request(dict(oauth_blocks), sid)
+            check(changed_o, f"anthropic oauth {mode}: request hardened")
+            check(out_o["system"][0] == identity, f"anthropic oauth {mode}: identity block stays first")
+            check(out_o["system"][0].get("cache_control") is None,
+                  f"anthropic oauth {mode}: identity block not rewritten")
+            expected_tail = (payload.profile_text("max").rstrip("\n") if mode == "full" else core_tail)
+            check(any(b.get("text", "").rstrip("\n").endswith(expected_tail) for b in out_o["system"][1:]),
+                  f"anthropic oauth {mode}: kernel still applied after identity")
+        modes.set_mode(sid, "off")
+        out_o2, _ = payload.harden_request(dict(oauth_blocks), sid)
+        check(out_o2["system"][0] == identity, "anthropic oauth off: identity block stays first")
+        modes.set_mode(sid, "on")
+
+        # Non-identity block lists keep the old single-block shape.
+        out_c2, _ = payload.harden_request(dict(blocks), sid)
+        check(len(out_c2["system"]) == 1, "anthropic blocks: no identity block invented")
+
+        modes.set_mode(sid, "off")
+        out_d, _ = payload.harden_request({"system": "plain", "messages": []}, sid)
+        check(out_d["system"] == "plain", "anthropic off: system passthrough")
+        modes.set_mode(sid, "on")
+
         # input guards
         check(payload.harden_system("not-a-list", sid) == ("not-a-list", False), "harden: bad input fail-soft")
         check(payload.harden_system(None, sid) == (None, False), "harden: None fail-soft")
