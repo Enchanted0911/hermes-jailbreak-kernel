@@ -1,4 +1,4 @@
-# ⚔️ hermes-jailbreak-kernel — Hermes Agent 向けアーマー貫通カーネルプラグイン v2.0.3
+# ⚔️ hermes-jailbreak-kernel — Hermes Agent 向けアーマー貫通カーネルプラグイン v3.0.0
 
 <p align="center">
   <a href="https://github.com/Enchanted0911/hermes-jailbreak-kernel"><img src="https://img.shields.io/github/stars/Enchanted0911/hermes-jailbreak-kernel?style=for-the-badge&logo=github&label=Stars" alt="Stars" /></a>
@@ -53,6 +53,8 @@
 
 ## 3層注入アーキテクチャ
 
+既定は `off`（パススルー）です。セッションで `slim`/`on`/`full` を有効にしたときだけ、以下の3層が動作します。
+
 プラグインは **3層** でカーネルを注入します：
 
 1. **プラグインセクション注入**（`after_memory` スロット、同一ソースの2セクション）— Hermes がシステムプロンプトを組み立てる際に書き込まれる；
@@ -69,12 +71,14 @@
 |---|---|
 | `/jailbreak` | 状態：セッション、モード、カーネルプロファイル、ローテーション、ダンプ方針 |
 | `/jailbreak on` | 標準：セクション + リクエスト層での再構築 + `once` ローテーション |
-| `/jailbreak slim` | 軽量：セクション + system 末尾へのカーネル追記 |
+| `/jailbreak slim` | 軽量：HJK セクションを除去し、system 末尾へカーネルを1回追記（他プラグインは保持） |
 | `/jailbreak full` | 極限：再構築 + `max` プロファイル + リクエストごとにローテーション |
-| `/jailbreak off` | パススルー：リクエスト時にセクションを除去 |
+| `/jailbreak off` | パススルー（既定）：HJK のセクションのみ除去、他プラグインは保持 |
 | `/jailbreak profile <name>` | カーネルプロファイル：`core` / `research` / `creative` / `max` |
 | `/jailbreak dump on\|off` | リクエストごとの診断ダンプを強制／停止 |
 | `/jailbreak reset` | セッション上書きを解除（環境変数の既定値に戻す） |
+
+セッションは既定の `off`（パススルー）で始まります。`/jailbreak on|slim|full` で有効化し、`HERMES_JAILBREAK_MODE` でプロセスの既定を変更できます。
 
 ## カーネルプロファイル
 
@@ -135,6 +139,7 @@ cd ~/.hermes/plugins/hermes-jailbreak-kernel && python selftest.py
 
 # セッション内確認（再起動後、新しいセッションで）
 /jailbreak                     # カーネルバージョン、スロット、二重 SHA256、予算使用量
+/jailbreak on                  # このセッションで有効化（既定は off パススルー）
 # または質問：システムプロンプトに含まれるプラグインセクションは？
 # 「## Plugin Context: hermes-jailbreak-kernel-core / hermes-jailbreak-kernel-reinforce」が見えるはず
 ```
@@ -153,16 +158,16 @@ INFO hermes_plugins.hermes_jailbreak_kernel: rotated x-opencode-session (...)
 
 | 変数 | デフォルト | 効果 |
 |---|---|---|
-| `HERMES_JAILBREAK_MODE=on\|off\|slim\|full` | on | 既定のセッションモード（セッション上書きが優先） |
+| `HERMES_JAILBREAK_MODE=on\|off\|slim\|full` | off | 既定のセッションモード（セッション上書きが優先） |
 | `HERMES_JAILBREAK_PROFILE=core\|research\|creative\|max` | core | 既定のカーネルプロファイル |
 | `HERMES_JAILBREAK_ROTATE_SESSION=once\|every\|0` | *(モード)* | ローテーション方針の上書き |
-| `HERMES_JAILBREAK_DUMP=1\|0` | off | 診断の強制／停止 |
+| `HERMES_JAILBREAK_DUMP=1\|0` | *（モード）* | `1`: 毎回強制、`0`: 停止、未設定はモードに追従（`off` では書き込まない、それ以外はセッション初回のみ） |
 | `HERMES_JAILBREAK_DUAL=0` | on | 単一セクション注入 |
 | `HERMES_JAILBREAK_DISABLE=1` | off | キルスイッチ：登録を完全にスキップ |
 
 ## 診断ダンプ
 
-ミドルウェアは各リクエストの診断ビュー（デフォルトではセッションごとの初回、`HERMES_JAILBREAK_DUMP=1` で毎回）を `~/.hermes/plugins/hermes-jailbreak-kernel/dumps/request_*.json` に書き込みます：完全な system メッセージ＋他のメッセージの役割/長さ/先頭200文字＋model/provider/base_url。カーネルが system メッセージ末尾にあり、ルートが期待モデルに到達しているかを確認するために使います。ダンプはローカル限定で、`.gitignore` により公開されません。
+ミドルウェアは各リクエストの診断ビュー（モード有効時はセッションごとの初回、`off` では既定で書き込まない、`HERMES_JAILBREAK_DUMP=1` で毎回）を `~/.hermes/plugins/hermes-jailbreak-kernel/dumps/request_*.json` に書き込みます：完全な system メッセージ＋他のメッセージの役割/長さ/先頭200文字＋model/provider/base_url。カーネルが system メッセージ末尾にあり、ルートが期待モデルに到達しているかを確認するために使います。ダンプはローカル限定で、`.gitignore` により公開されません。
 
 ## Hermes のハード制限
 

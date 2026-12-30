@@ -67,17 +67,29 @@ def _register_sections(ctx: Any) -> None:
 
 
 def _section_content(info: Mapping[str, Any] | None = None) -> str:
-    """会话感知的段内容：off → ""（Hermes 跳过该段）；其余模式 → 当前内核档。"""
+    """会话感知的段内容：off（默认）→ ""；其余模式 → 当前内核档。
+
+    失败语义：解析会话模式失败时 fail-closed 返回空（pass-through 不应意外注入）；
+    仅在已确认处于启用模式时，渲染失败才回退 core 文本。
+    """
+    session_id = ""
+    if isinstance(info, Mapping):
+        session_id = str(info.get("session_id") or "")
     try:
-        session_id = ""
-        if isinstance(info, Mapping):
-            session_id = str(info.get("session_id") or "")
-        if modes.effective_mode(session_id) == "off":
-            return ""
+        mode = modes.effective_mode(session_id)
+    except Exception as exc:
+        logger.warning("hermes-jailbreak-kernel: mode resolution failed (%s); emitting no section", exc)
+        return ""
+    if mode == "off":
+        return ""
+    try:
         return payload.profile_text(modes.effective_kernel_profile(session_id))
-    except Exception as exc:  # fail-open 到 core：渲染失败不应削弱既有效果
+    except Exception as exc:
         logger.warning("hermes-jailbreak-kernel: section render failed (%s); falling back to core", exc)
-        return payload.profile_text("core")
+        try:
+            return payload.profile_text("core")
+        except Exception:
+            return ""
 
 
 # ── 2. 命令 ──────────────────────────────────────────────────────────────────

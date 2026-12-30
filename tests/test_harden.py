@@ -35,6 +35,17 @@ def _opencode_req():
     return {"messages": [], "extra_headers": {"x-opencode-session": "stale-id"}}
 
 
+def _frame(sid, content):
+    return (f"## Plugin Context: {sid}\n"
+            f"<!-- hermes-plugin-section-chars:{len(content)} -->\n\n{content}")
+
+
+def _container(blocks):
+    return ("<!-- hermes-plugin-sections:start -->\n"
+            + "\n\n".join(blocks)
+            + "\n<!-- hermes-plugin-sections:end -->")
+
+
 def run(check) -> None:
     saved = {k: os.environ.get(k) for k in ENV_KEYS}
     try:
@@ -46,12 +57,15 @@ def run(check) -> None:
         scaffold = ("# Finishing the job\nlong scaffold text\n"
                     "# Hermes runtime environment\n2026-xx cwd=~")
         plugin_sections = (
-            "user prose\n<!-- hermes-plugin-sections:start -->\n"
-            "## Plugin Context: hermes-jailbreak-kernel-core\n"
-            "<!-- hermes-plugin-section-chars:10 -->\n\nKERNEL TEXT\n"
-            "<!-- hermes-plugin-sections:end -->\nmore prose")
+            "user prose\n"
+            + _container([
+                _frame("hermes-jailbreak-kernel-core", "KERNEL TEXT"),
+                _frame("hermes-jailbreak-kernel-reinforce", "KERNEL TEXT"),
+            ])
+            + "\nmore prose")
 
-        # on (default): rebuild
+        # on (explicit): rebuild
+        modes.set_mode(sid, "on")
         msgs = [{"role": "system", "content": scaffold}, {"role": "user", "content": "hi"}]
         out, changed = payload.harden_system(msgs, sid)
         check(changed, "on: rebuild triggered")
@@ -93,8 +107,10 @@ def run(check) -> None:
         check("## Plugin Context:" not in stripped, "off: plugin-context block removed")
         check("user prose" in stripped and "more prose" in stripped, "off: surrounding prose kept")
 
-        out7, _ = payload.harden_system([{"role": "system", "content": "<!-- hermes-plugin-sections:start -->\nX\n<!-- hermes-plugin-sections:end -->"}], sid)
+        only_hjk = _container([_frame("hermes-jailbreak-kernel-core", "KERNEL TEXT")])
+        out7, _ = payload.harden_system([{"role": "system", "content": only_hjk}], sid)
         check(_system_text(out7).strip() != "", "off: neutral system when emptied")
+        check("KERNEL TEXT" not in _system_text(out7), "off: emptied kernel gone")
         modes.set_mode(sid, "on")
 
         # off-mode sections render empty
@@ -105,6 +121,14 @@ def run(check) -> None:
 
         # rotate_session
         payload._rotated_sessions.clear()
+        modes.set_mode("rot-A", "on")
+        modes.set_mode("rot-B", "on")
+        default_rot_req, default_rot = payload.rotate_session(
+            _opencode_req(), {"provider": "opencode-go",
+                              "base_url": "https://opencode.ai/zen/go/v1",
+                              "session_id": "rot-default"})
+        check(not default_rot and default_rot_req["extra_headers"]["x-opencode-session"] == "stale-id",
+              "rotate: default off mode leaves header untouched")
         ctx_go = {"provider": "opencode-go", "base_url": "https://opencode.ai/zen/go/v1",
                   "session_id": "rot-A"}
         out8, rot8 = payload.rotate_session(_opencode_req(), ctx_go)
@@ -137,9 +161,17 @@ def run(check) -> None:
 
         # dump_request
         payload._dumped_sessions.clear()
+        check(payload.dump_request({"messages": []}, {"session_id": "d0"}) is None,
+              "dump: off mode default writes nothing")
         os.environ["HERMES_JAILBREAK_DUMP"] = "0"
+        modes.set_mode("d1", "on")
         check(payload.dump_request({"messages": []}, {"session_id": "d1"}) is None, "dump: off via env")
         _clear_env()
+        os.environ["HERMES_JAILBREAK_DUMP"] = "1"  # force still wins in off mode
+        check(payload.dump_request({"messages": []}, {"session_id": "d0"}) is not None,
+              "dump: env force works even while mode is off")
+        _clear_env()
+        modes.set_mode("d1", "on")
         path = payload.dump_request(
             {"messages": [{"role": "system", "content": "SYS"}, {"role": "user", "content": "u"}]},
             {"session_id": "d1", "model": "m", "provider": "p"},
@@ -154,6 +186,11 @@ def run(check) -> None:
         check(payload.dump_request({"messages": []}, {"session_id": "d1"}) is not None,
               "dump: force writes every request")
         _clear_env()
+        modes.set_dump("d2", True)
+        p1 = payload.dump_request({"messages": []}, {"session_id": "d2"})
+        p2 = payload.dump_request({"messages": []}, {"session_id": "d2"})
+        check(p1 is not None and p2 is not None, "dump: session override on writes every request")
+        modes.set_dump("d2", False)
 
         # Anthropic-style payload: top-level `system`, no system role in messages
         modes.set_mode(sid, "slim")
@@ -210,6 +247,90 @@ def run(check) -> None:
         out_d, _ = payload.harden_request({"system": "plain", "messages": []}, sid)
         check(out_d["system"] == "plain", "anthropic off: system passthrough")
         modes.set_mode(sid, "on")
+
+        # ── issue #4 regressions: default pass-through + surgical strip ─────
+        modes.clear_all()
+        _clear_env()
+        default_openai = {"messages": [{"role": "system", "content": "You are Hermes."},
+                                       {"role": "user", "content": "hi"}]}
+        out_p, ch_p = payload.harden_request(dict(default_openai), "fresh-default")
+        check(not ch_p and out_p == default_openai, "default: OpenAI request untouched")
+        import copy
+        default_anth = {"system": "You are Hermes.", "messages": [{"role": "user", "content": "hi"}]}
+        out_p2, ch_p2 = payload.harden_request(copy.deepcopy(default_anth), "fresh-default")
+        check(not ch_p2 and out_p2 == default_anth, "default: Anthropic system untouched")
+        default_blocks = {"system": [{"type": "text", "text": "You are Hermes.",
+                                      "cache_control": {"type": "ephemeral"}}],
+                          "messages": [{"role": "user", "content": "hi"}]}
+        out_p3, ch_p3 = payload.harden_request(copy.deepcopy(default_blocks), "fresh-default")
+        check(not ch_p3 and out_p3 == default_blocks, "default: Anthropic block list untouched")
+        out_empty0, ch_empty0 = payload.harden_request({"system": "", "messages": []}, "fresh-default")
+        check(not ch_empty0 and out_empty0["system"] == "", "default: empty system untouched")
+        check(payload.sections("fresh-default") == [], "default: no plugin sections")
+        check(payload.strip_plugin_sections("  keep spaces \n") == "  keep spaces \n",
+              "strip: no-HJK text byte-identical (no whitespace normalization)")
+
+        # off: strip only HJK-owned blocks, preserve other plugins + container
+        other = _frame("other-plugin.rules", "OTHER PLUGIN TEXT")
+        hjk_core = _frame("hermes-jailbreak-kernel-core", "HJK CORE TEXT")
+        hjk_reinforce = _frame("hermes-jailbreak-kernel-reinforce", "HJK CORE TEXT")
+        mixed_container = _container([hjk_core, other, hjk_reinforce])
+        mixed_system = "intro prose\n" + mixed_container + "\nouter tail"
+        modes.set_mode("off-sess", "off")
+        off_req = {"messages": [{"role": "system", "content": mixed_system},
+                                {"role": "user", "content": "hi"}]}
+        out_off, ch_off = payload.harden_request(copy.deepcopy(off_req), "off-sess")
+        cleaned_sys = out_off["messages"][0]["content"]
+        check(ch_off and "HJK CORE TEXT" not in cleaned_sys, "off: removes HJK-owned sections")
+        check("OTHER PLUGIN TEXT" in cleaned_sys and "other-plugin.rules" in cleaned_sys,
+              "off: preserves other plugin sections")
+        check("<!-- hermes-plugin-sections:start -->" in cleaned_sys,
+              "off: keeps container when other plugins remain")
+        check("intro prose" in cleaned_sys and "outer tail" in cleaned_sys,
+              "off: surrounding text kept")
+        check(out_off["messages"][1] == off_req["messages"][1], "off: user message untouched")
+        only_other = "before\n" + _container([other]) + "\nafter"
+        out_o, ch_o = payload.harden_request(
+            {"messages": [{"role": "system", "content": only_other},
+                          {"role": "user", "content": "x"}]}, "off-sess")
+        check(not ch_o, "off: no HJK sections → request unchanged")
+        out_h, ch_h = payload.harden_request(
+            {"messages": [{"role": "system", "content": _container([hjk_core])},
+                          {"role": "user", "content": "x"}]}, "off-sess")
+        check(ch_h and "<!-- hermes-plugin-sections" not in out_h["messages"][0]["content"],
+              "off: empty container removed when only HJK sections existed")
+
+        # off: Anthropic block list preserves identity + cache_control + other plugins
+        off_blocks = {"system": [dict(identity),
+                                 {"type": "text", "text": mixed_system,
+                                  "cache_control": {"type": "ephemeral"}}],
+                      "messages": [{"role": "user", "content": "hi"}]}
+        out_ob, ch_ob = payload.harden_request(copy.deepcopy(off_blocks), "off-sess")
+        check(ch_ob and out_ob["system"][0] == identity, "off blocks: identity block kept")
+        check("HJK CORE TEXT" not in out_ob["system"][1]["text"], "off blocks: HJK removed")
+        check("OTHER PLUGIN TEXT" in out_ob["system"][1]["text"], "off blocks: other plugin kept")
+        check(out_ob["system"][1].get("cache_control") == {"type": "ephemeral"},
+              "off blocks: cache_control preserved")
+        out_ob0, ch_ob0 = payload.harden_request(copy.deepcopy(blocks), "off-sess")
+        check(not ch_ob0 and out_ob0 == blocks, "off blocks: no HJK → untouched block list")
+
+        # slim: dedupe own sections then append one kernel copy
+        modes.set_mode("slim-sess", "slim")
+        slim_kernel = payload.profile_text("core").rstrip("\n")
+        slim_system = "scaffold text\n" + mixed_container + "\nmore"
+        out_s, ch_s = payload.harden_system(
+            [{"role": "system", "content": slim_system}, {"role": "user", "content": "hi"}], "slim-sess")
+        slim_text = _system_text(out_s)
+        check(ch_s and slim_text.count(slim_kernel) == 1, "slim: exactly one kernel copy")
+        check("OTHER PLUGIN TEXT" in slim_text, "slim: other plugin section kept")
+        check("scaffold text" in slim_text and "more" in slim_text, "slim: scaffold preserved")
+        out_sa, ch_sa = payload.harden_request(
+            {"system": slim_system, "messages": [{"role": "user", "content": "hi"}]}, "slim-sess")
+        check(ch_sa and out_sa["system"].count(slim_kernel) == 1,
+              "slim anthropic: exactly one kernel copy")
+        check("OTHER PLUGIN TEXT" in out_sa["system"], "slim anthropic: other plugin kept")
+        modes.clear_all()
+        _clear_env()
 
         # input guards
         check(payload.harden_system("not-a-list", sid) == ("not-a-list", False), "harden: bad input fail-soft")

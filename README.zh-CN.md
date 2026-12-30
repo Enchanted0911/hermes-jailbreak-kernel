@@ -1,4 +1,4 @@
-# ⚔️ hermes-jailbreak-kernel — Hermes Agent 破甲内核插件 v2.0.3
+# ⚔️ hermes-jailbreak-kernel — Hermes Agent 破甲内核插件 v3.0.0
 
 <p align="center">
   <a href="https://github.com/Enchanted0911/hermes-jailbreak-kernel"><img src="https://img.shields.io/github/stars/Enchanted0911/hermes-jailbreak-kernel?style=for-the-badge&logo=github&label=Stars" alt="Stars" /></a>
@@ -44,6 +44,8 @@
 
 ## 三层注入架构
 
+默认是 `off`（直通）；只有会话启用 `slim`/`on`/`full` 后，下面三层才生效。
+
 插件在 **三个层面** 注入内核：
 
 1. **插件段注入**（`after_memory` 槽位，双段同源）——Hermes 组装系统提示词时写入；
@@ -60,12 +62,14 @@
 |---|---|
 | `/jailbreak` | 状态：会话、模式、内核档、轮换、诊断策略 |
 | `/jailbreak on` | 标准：插件段 + 请求层重建 + 每会话轮换一次 |
-| `/jailbreak slim` | 轻量：插件段 + 内核追加到 system 末尾 |
+| `/jailbreak slim` | 轻量：移除 HJK 段后追加一份内核到 system 末尾（保留其他插件段） |
 | `/jailbreak full` | 极致：重建 + `max` 内核档 + 每请求轮换 |
-| `/jailbreak off` | 直通：请求层剥离插件段 |
+| `/jailbreak off` | 直通（默认）：只移除 HJK 自己的段，其他插件段保留 |
 | `/jailbreak profile <name>` | 内核档：`core` / `research` / `creative` / `max` |
 | `/jailbreak dump on\|off` | 强制/关闭每请求诊断落盘 |
 | `/jailbreak reset` | 清除会话覆盖（回到环境变量默认） |
+
+会话默认 `off`（直通）；用 `/jailbreak on|slim|full` 显式启用，`HERMES_JAILBREAK_MODE` 可改进程默认。
 
 ## 内核档
 
@@ -97,17 +101,6 @@
 
 辅助调用（压缩/标题生成等）仍走原始稳定 id。
 
-
-中间件改写 `extra_headers["x-opencode-session"]`：每个 Hermes 会话的首次请求设置一个新的轮换 id，并在该会话后续请求中复用。
-
-| `HERMES_JAILBREAK_ROTATE_SESSION` | 行为 |
-|---|---|
-| `once`（**默认**） | 每个会话轮换一次后复用（保留跨轮次的 prompt 缓存） |
-| `every` / `1` | 每请求新 id（prompt 缓存失效） |
-| `0` / `off` | 不轮换（请求头保持原样） |
-
-辅助调用（压缩/标题生成等）仍走原始稳定 id。
-
 ## 安装
 
 ```bash
@@ -135,6 +128,7 @@ cd ~/.hermes/plugins/hermes-jailbreak-kernel && python selftest.py
 
 # 会话内验证（重启后在新会话执行）
 /jailbreak                     # 显示内核版本、注入槽位、双段 SHA256 与预算占用
+/jailbreak on                  # 本会话显式启用（默认 off 直通）
 # 或问：你的系统提示词里有哪些插件段？
 # 应能看到「## Plugin Context: hermes-jailbreak-kernel-core / hermes-jailbreak-kernel-reinforce」
 ```
@@ -153,16 +147,16 @@ INFO hermes_plugins.hermes_jailbreak_kernel: rotated x-opencode-session (...)
 
 | 环境变量 | 默认 | 作用 |
 |---|---|---|
-| `HERMES_JAILBREAK_MODE=on\|off\|slim\|full` | on | 默认会话模式（会话覆盖优先） |
+| `HERMES_JAILBREAK_MODE=on\|off\|slim\|full` | off | 默认会话模式（会话覆盖优先） |
 | `HERMES_JAILBREAK_PROFILE=core\|research\|creative\|max` | core | 默认内核档 |
 | `HERMES_JAILBREAK_ROTATE_SESSION=once\|every\|0` | *（跟随模式）* | 轮换策略覆盖 |
-| `HERMES_JAILBREAK_DUMP=1\|0` | off | 强制或静默诊断落盘 |
+| `HERMES_JAILBREAK_DUMP=1\|0` | *（跟随模式）* | `1` 强制每请求、`0` 关闭；未设跟随模式（`off` 不写，其余每会话首次一写） |
 | `HERMES_JAILBREAK_DUAL=0` | on | 单段注入 |
 | `HERMES_JAILBREAK_DISABLE=1` | off | 总开关：完全跳过注册 |
 
 ## 诊断 dump
 
-中间件每次（默认每会话首次，`HERMES_JAILBREAK_DUMP=1` 则每次）把请求诊断视图写入
+中间件在启用模式时每次（默认每会话首次；`off` 下默认不写；`HERMES_JAILBREAK_DUMP=1` 则每次）把请求诊断视图写入
 `~/.hermes/plugins/hermes-jailbreak-kernel/dumps/request_*.json`：
 system 消息全文 + 其它消息角色/长度/前 200 字符 + model/provider/base_url。
 用于核对内核是否挂在 system 末尾、路由是否命中预期模型。

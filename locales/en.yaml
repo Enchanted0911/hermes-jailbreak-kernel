@@ -13,7 +13,7 @@ profile.state: "mode: {mode} · kernel: {kernel} · rotation: {rotation} · dump
 profile.injection: "injection slots:"
 profile.same_source: "same-source=YES (dual sections identical)"
 profile.budget: "budget: total={total}/{budget} · per-section max={max}/{section_max}"
-profile.off_mode: "mode off — no kernel injected in this session (plugin sections stripped at request time)."
+profile.off_mode: "mode off — pass-through (default): no kernel injected; only HJK-owned sections are removed if present."
 profile.profiles: "kernel profiles: {profiles}"
 profile.request_layer: "request layer: session-mode driven system rebuild + opencode rotation + diagnostic dump"
 profile.switches: "switches(env): HERMES_JAILBREAK_MODE · PROFILE · ROTATE_SESSION · DUMP · DUAL · DISABLE"

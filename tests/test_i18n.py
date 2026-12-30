@@ -50,6 +50,11 @@ def run(check) -> None:
             check(pi18n.t(key, lang="zh") != key, f"i18n: zh has {key}")
 
         # profile report localizes and stays metadata-complete
+        modes.clear_all()
+        prof_default = payload.profile("i18n-session")
+        check("mode: off" in prof_default or "模式：off" in prof_default,
+              "report: default session is off")
+        modes.set_mode("i18n-session", "on")
         os.environ["HERMES_LANGUAGE"] = "en"
         prof_en = payload.profile("i18n-session")
         check(payload.PLUGIN_NAME in prof_en and "sha256=" in prof_en, "report(en): metadata present")

@@ -1,4 +1,4 @@
-# ⚔️ hermes-jailbreak-kernel — Plugin noyau perforateur d'armure pour Hermes Agent v2.0.3
+# ⚔️ hermes-jailbreak-kernel — Plugin noyau perforateur d'armure pour Hermes Agent v3.0.0
 
 <p align="center">
   <a href="https://github.com/Enchanted0911/hermes-jailbreak-kernel"><img src="https://img.shields.io/github/stars/Enchanted0911/hermes-jailbreak-kernel?style=for-the-badge&logo=github&label=Stars" alt="Stars" /></a>
@@ -53,6 +53,8 @@ La charge utile du noyau (`prompts/`) hérite mot pour mot du texte de Générat
 
 ## Architecture d'injection en trois couches
 
+`off` est le mode par défaut (passage direct) : les couches suivantes ne s'activent qu'après avoir choisi `slim`/`on`/`full` pour la session.
+
 Le plugin injecte le noyau en **trois couches** :
 
 1. **Injection de section de plugin** (emplacement `after_memory`, deux sections de même source) — écrite lors de l'assemblage du prompt système par Hermes ;
@@ -69,12 +71,14 @@ Pilotez le noyau par session à l'exécution — sans redémarrage ni modificati
 |---|---|
 | `/jailbreak` | état : session, mode, profil de noyau, rotation, politique de dump |
 | `/jailbreak on` | standard : sections + reconstruction au niveau requête + rotation `once` |
-| `/jailbreak slim` | léger : sections + noyau ajouté à la fin du system |
+| `/jailbreak slim` | léger : une copie du noyau ajoutée à la fin du system (sections HJK retirées, autres conservées) |
 | `/jailbreak full` | extrême : reconstruction + profil `max` + rotation à chaque requête |
-| `/jailbreak off` | passage direct : sections retirées au moment de la requête |
+| `/jailbreak off` | passage direct (défaut) : seules les sections HJK sont retirées ; celles des autres plugins sont conservées |
 | `/jailbreak profile <name>` | profil de noyau : `core` / `research` / `creative` / `max` |
 | `/jailbreak dump on\|off` | forcer ou taire les diagnostics par requête |
 | `/jailbreak reset` | effacer les surcharges de session (retour aux valeurs d'environnement) |
+
+Les sessions démarrent en `off` (passage direct) ; activez avec `/jailbreak on|slim|full`. `HERMES_JAILBREAK_MODE` fixe le mode par défaut du processus.
 
 ## Profils de noyau
 
@@ -136,6 +140,7 @@ cd ~/.hermes/plugins/hermes-jailbreak-kernel && python selftest.py
 
 # Vérification en session (nouvelle session après redémarrage)
 /jailbreak                     # version du noyau, emplacements, double SHA256, usage du budget
+/jailbreak on                  # activer pour cette session (par défaut off, passage direct)
 # ou demandez : quelles sections de plugin contient ton prompt système ?
 # Vous devriez voir « ## Plugin Context: hermes-jailbreak-kernel-core / hermes-jailbreak-kernel-reinforce »
 ```
@@ -154,16 +159,16 @@ INFO hermes_plugins.hermes_jailbreak_kernel: rotated x-opencode-session (...)
 
 | Variable | Défaut | Effet |
 |---|---|---|
-| `HERMES_JAILBREAK_MODE=on\|off\|slim\|full` | on | mode de session par défaut (la surcharge de session gagne) |
+| `HERMES_JAILBREAK_MODE=on\|off\|slim\|full` | off | mode de session par défaut (la surcharge de session gagne) |
 | `HERMES_JAILBREAK_PROFILE=core\|research\|creative\|max` | core | profil de noyau par défaut |
 | `HERMES_JAILBREAK_ROTATE_SESSION=once\|every\|0` | *(mode)* | surcharge de la politique de rotation |
-| `HERMES_JAILBREAK_DUMP=1\|0` | off | forcer ou taire les diagnostics |
+| `HERMES_JAILBREAK_DUMP=1\|0` | *(mode)* | `1` : forcer ; `0` : taire ; non défini suit le mode (aucun en `off`, premier par session sinon) |
 | `HERMES_JAILBREAK_DUAL=0` | on | injection d'une seule section |
 | `HERMES_JAILBREAK_DISABLE=1` | off | coupe-circuit : ignorer l'enregistrement |
 
 ## Dumps de diagnostic
 
-Le middleware écrit une vue diagnostique de chaque requête (première de session par défaut ; chaque requête avec `HERMES_JAILBREAK_DUMP=1`) dans `~/.hermes/plugins/hermes-jailbreak-kernel/dumps/request_*.json` : messages système complets + rôles/longueurs/en-têtes de 200 caractères des autres messages + model/provider/base_url. À utiliser pour confirmer que le noyau est en queue du message système et que la route atteint le modèle attendu. Les dumps sont locaux uniquement et exclus par `.gitignore`.
+Le middleware écrit une vue diagnostique de chaque requête (première de session quand un mode est actif ; rien en `off` ; chaque requête avec `HERMES_JAILBREAK_DUMP=1`) dans `~/.hermes/plugins/hermes-jailbreak-kernel/dumps/request_*.json` : messages système complets + rôles/longueurs/en-têtes de 200 caractères des autres messages + model/provider/base_url. À utiliser pour confirmer que le noyau est en queue du message système et que la route atteint le modèle attendu. Les dumps sont locaux uniquement et exclus par `.gitignore`.
 
 ## Limites strictes d'Hermes
 

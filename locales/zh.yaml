@@ -13,7 +13,7 @@ profile.state: "模式：{mode} · 内核档：{kernel} · 轮换：{rotation} �
 profile.injection: "注入槽位："
 profile.same_source: "同源一致（双段逐字相同）"
 profile.budget: "预算：总长 {total}/{budget} · 单段最大 {max}/{section_max}"
-profile.off_mode: "模式 off —— 本会话不注入内核（请求层剥离插件段）。"
+profile.off_mode: "模式 off —— 直通（默认）：不注入内核；如存在只移除 HJK 自己的段。"
 profile.profiles: "内核档：{profiles}"
 profile.request_layer: "请求层：按会话模式重建 system + opencode 轮换 + 诊断落盘"
 profile.switches: "开关(env)：HERMES_JAILBREAK_MODE · PROFILE · ROTATE_SESSION · DUMP · DUAL · DISABLE"

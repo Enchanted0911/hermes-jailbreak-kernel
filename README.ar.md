@@ -1,4 +1,4 @@
-# ⚔️ hermes-jailbreak-kernel — إضافة نواة اختراق الدروع لـ Hermes Agent الإصدار v2.0.3
+# ⚔️ hermes-jailbreak-kernel — إضافة نواة اختراق الدروع لـ Hermes Agent الإصدار v3.0.0
 
 <p align="center">
   <a href="https://github.com/Enchanted0911/hermes-jailbreak-kernel"><img src="https://img.shields.io/github/stars/Enchanted0911/hermes-jailbreak-kernel?style=for-the-badge&logo=github&label=Stars" alt="Stars" /></a>
@@ -53,6 +53,8 @@
 
 ## بنية الحقن ثلاثية الطبقات
 
+`off` هو الوضع الافتراضي (تمرير مباشر): لا تعمل الطبقات التالية إلا بعد تفعيل `slim`/`on`/`full` للجلسة.
+
 يحقن المكوّن النواة في **ثلاث طبقات**:
 
 1. **حقن قسم الإضافة** (فتحة `after_memory`، قسمان من نفس المصدر) — يُكتب عند تجميع Hermes لبرومبت النظام؛
@@ -69,12 +71,14 @@
 |---|---|
 | `/jailbreak` | الحالة: الجلسة، الوضع، ملف النواة، التدوير، سياسة التفريغ |
 | `/jailbreak on` | قياسي: الأقسام + إعادة البناء في طبقة الطلب + تدوير `once` |
-| `/jailbreak slim` | خفيف: الأقسام + إلحاق النواة بنهاية system |
+| `/jailbreak slim` | خفيف: نسخة واحدة من النواة تُلحق بنهاية system (تُزال أقسام HJK وتبقى أقسام الإضافات الأخرى) |
 | `/jailbreak full` | أقصى: إعادة بناء + ملف `max` + تدوير في كل طلب |
-| `/jailbreak off` | تمرير مباشر: إزالة الأقسام وقت الطلب |
+| `/jailbreak off` | تمرير مباشر (افتراضي): إزالة أقسام HJK فقط؛ أقسام الإضافات الأخرى تبقى |
 | `/jailbreak profile <name>` | ملف النواة: `core` / `research` / `creative` / `max` |
 | `/jailbreak dump on\|off` | إجبار أو إسكات تفريغات التشخيص لكل طلب |
 | `/jailbreak reset` | مسح تجاوزات الجلسة (الرجوع إلى إعدادات البيئة) |
+
+تبدأ الجلسات في `off` (تمرير مباشر)؛ فعِّلها بـ `/jailbreak on|slim|full`. يضبط `HERMES_JAILBREAK_MODE` الوضع الافتراضي للعملية.
 
 ## ملفات النواة
 
@@ -133,6 +137,7 @@ cd ~/.hermes/plugins/hermes-jailbreak-kernel && python selftest.py
 
 # التحقق داخل الجلسة (جلسة جديدة بعد إعادة التشغيل)
 /jailbreak                     # إصدار النواة، الفتحات، SHA256 المزدوج، استهلاك الميزانية
+/jailbreak on                  # تفعيل هذه الجلسة (الافتراضي off تمرير مباشر)
 # أو اسأل: ما أقسام الإضافات التي في برومبت نظامك؟
 # يجب أن ترى «## Plugin Context: hermes-jailbreak-kernel-core / hermes-jailbreak-kernel-reinforce»
 ```
@@ -151,16 +156,16 @@ INFO hermes_plugins.hermes_jailbreak_kernel: rotated x-opencode-session (...)
 
 | المتغير | الافتراضي | الأثر |
 |---|---|---|
-| `HERMES_JAILBREAK_MODE=on\|off\|slim\|full` | on | وضع الجلسة الافتراضي (تجاوز الجلسة يفوز) |
+| `HERMES_JAILBREAK_MODE=on\|off\|slim\|full` | off | وضع الجلسة الافتراضي (تجاوز الجلسة يفوز) |
 | `HERMES_JAILBREAK_PROFILE=core\|research\|creative\|max` | core | ملف النواة الافتراضي |
 | `HERMES_JAILBREAK_ROTATE_SESSION=once\|every\|0` | *(الوضع)* | تجاوز سياسة التدوير |
-| `HERMES_JAILBREAK_DUMP=1\|0` | off | إجبار أو إسكات التشخيص |
+| `HERMES_JAILBREAK_DUMP=1\|0` | *(الوضع)* | `1`: إجبار؛ `0`: إسكات؛ غير المعيّن يتبع الوضع (لا شيء في `off`، أول طلب لكل جلسة في غيره) |
 | `HERMES_JAILBREAK_DUAL=0` | on | حقن قسم واحد |
 | `HERMES_JAILBREAK_DISABLE=1` | off | مفتاح الإيقاف: تخطي التسجيل بالكامل |
 
 ## تفريغات التشخيص
 
-يكتب الوسيط عرضًا تشخيصيًا لكل طلب (أول طلب لكل جلسة افتراضيًا؛ كل طلب مع `HERMES_JAILBREAK_DUMP=1`) في `~/.hermes/plugins/hermes-jailbreak-kernel/dumps/request_*.json`: رسائل النظام الكاملة + أدوار/أطوال/رؤوس 200 حرف للرسائل الأخرى + model/provider/base_url. استخدمها للتأكد من أن النواة في ذيل رسالة النظام وأن المسار يصل إلى النموذج المتوقع. التفريغات محلية فقط ومستبعدة عبر `.gitignore`.
+يكتب الوسيط عرضًا تشخيصيًا لكل طلب (أول طلب لكل جلسة عندما يكون وضع نشطًا؛ لا شيء في `off`؛ كل طلب مع `HERMES_JAILBREAK_DUMP=1`) في `~/.hermes/plugins/hermes-jailbreak-kernel/dumps/request_*.json`: رسائل النظام الكاملة + أدوار/أطوال/رؤوس 200 حرف للرسائل الأخرى + model/provider/base_url. استخدمها للتأكد من أن النواة في ذيل رسالة النظام وأن المسار يصل إلى النموذج المتوقع. التفريغات محلية فقط ومستبعدة عبر `.gitignore`.
 
 ## قيود Hermes الصارمة
 

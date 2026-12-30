@@ -1,4 +1,4 @@
-# Architecture — hermes-jailbreak-kernel v2.0
+# Architecture — hermes-jailbreak-kernel v3.0
 
 Mechanism-level description of how the plugin injects, hardens, and controls the
 jailbreak kernel inside Hermes Agent. Companion to the README (usage) and
@@ -43,7 +43,8 @@ only the session-env binding exists.
 with a **callable** content function rather than a fixed string. Hermes invokes it when
 a session's system prompt is assembled:
 
-- `mode == "off"` → returns `""`; the renderer strips it and skips the section entirely;
+- `mode == "off"` (the default) → returns `""`; the renderer skips the section entirely;
+- if mode resolution raises → returns `""` (fail-closed: pass-through must never inject);
 - otherwise → returns the active kernel profile text (dual-section: the same text twice).
 
 Constraints enforced by Hermes (and mirrored in `selftest`):
@@ -54,7 +55,11 @@ Constraints enforced by Hermes (and mirrored in `selftest`):
 
 Sections are rendered once per session and frozen on the agent (Hermes behavior). Mode
 changes *mid-session* therefore take effect primarily through Layer 2, which runs on
-every request; an `off` switch strips already-rendered section text at request time.
+every request; an `off` switch strips already-rendered HJK section text at request time.
+
+Default mode is `off` (pass-through): sessions emit no sections and the request layer
+leaves the request untouched until a session opts in with `/jailbreak on|slim|full` or
+the process default is set via `HERMES_JAILBREAK_MODE`.
 
 ## 4. Layer 2 — request middleware (`llm_request`)
 
@@ -62,22 +67,26 @@ Runs immediately before the provider call, on every request. Steps, in order:
 
 1. **Hardening** (`payload.harden_request`) by mode, applied to whichever place the
    payload keeps its system prompt (see §4.1):
-   - `off` — removes rendered plugin-section containers (`<!-- hermes-plugin-sections:start/end -->`)
-     and leftover `## Plugin Context:` blocks; substitutes a neutral system line if the
-     message becomes empty;
-   - `slim` — appends the kernel to the tail of the system prompt, leaving the
-     original system text intact;
+   - `off` (default) — removes **only HJK-owned** length-framed sections
+     (`hermes-jailbreak-kernel-*`) from the plugin-sections container, preserving other
+     plugins' blocks and the container; text is returned byte-identical when no HJK
+     section exists. No whitespace normalization; a neutral system line is used only
+     when a message becomes empty after stripping;
+   - `slim` — removes HJK-owned sections, then appends exactly one kernel copy to the
+     tail of the system prompt; other plugin sections and the original system text
+     stay intact;
    - `on` / `full` — rebuilds the system prompt as *memory section + runtime environment
      + kernel*, discarding Hermes' agent-guidance/skill-index scaffold.
+   - Anthropic block lists: in `off`, text blocks are stripped individually and keep
+     their `cache_control`/structure; leading Claude Code identity blocks are always kept.
 2. **Session rotation** (`payload.rotate_session`) — rewrites
    `extra_headers["x-opencode-session"]` for opencode targets only
    (`base_url` contains `opencode.ai`, or provider contains `opencode`):
-   `once` (default) sets one rotated id per session and reuses it; `every` rotates per
-   request; `0` disables.
+   policy follows the session mode (`once`/`every`/`0`); env can force it.
 3. **Diagnostics** (`payload.dump_request`) — optional JSON dump into the plugin's
    `dumps/` directory: full system message(s), mode/profile, route facts, and
-   role/length/prefix for non-system messages. Policy: `off` / `first` (default) /
-   `force`.
+   role/length/prefix for non-system messages. Policy: `off` (default in `off` mode) /
+   `first` (default while a mode is active) / `force` (env `1` or session override).
 
 Tool schemas are unaffected by any of this: they travel in the API `tools` field, not in
 the system text, so tool availability does not depend on the mode.
@@ -145,9 +154,10 @@ kernel payload stay language-neutral by design.
 
 Every runtime path is fail-soft:
 
-- section render failure → falls back to the `core` profile text;
+- mode resolution failure in a section callable → emits no section (fail-closed);
+- profile render failure while a mode is active → falls back to the `core` profile text;
 - middleware exception → request passes through untouched;
 - dump failure → returns `None`, no request impact;
-- unknown mode/profile values → clamped to `on` / `core`.
+- unknown mode/profile values → clamped to `off` / `core`.
 
 A process-wide kill switch (`HERMES_JAILBREAK_DISABLE=1`) skips registration entirely.

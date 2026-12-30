@@ -14,13 +14,16 @@
 4. 最近活跃会话（中间件登记，供命令路径在无会话环境时回退）；
 5. 空串——回退到全局 env 默认，不做会话覆盖。
 
+默认模式为 ``off``（直通）——安装后不改变普通会话；显式 ``/jailbreak on|slim|full``
+或 ``HERMES_JAILBREAK_MODE=on`` 才启用注入。
+
 模式矩阵：
 
 | 模式 | 插件段 | 请求层 system | 会话轮换 |
 |---|---|---|---|
-| ``off``  | 剥离（渲染为空 + 请求层清除残留） | 不改写 | 不改写 |
+| ``off``（默认） | 渲染为空；请求层仅移除 HJK 自己的残留段 | 其余不改写 | 不改写 |
 | ``slim`` | 保留 | append（内核追加到末尾） | ``once`` |
-| ``on``（默认） | 保留 | replace（重建为 记忆段+环境段+内核） | ``once`` |
+| ``on`` | 保留 | replace（重建为 记忆段+环境段+内核） | ``once`` |
 | ``full`` | 保留 | replace + 强制 ``max`` 内核档 | ``every`` |
 
 全局兜底（env，v1.x 兼容）：``HERMES_JAILBREAK_MODE`` / ``HERMES_JAILBREAK_PROFILE``
@@ -35,7 +38,7 @@ import time
 from typing import Any, Mapping
 
 MODES: tuple[str, ...] = ("off", "slim", "on", "full")
-DEFAULT_MODE = "on"
+DEFAULT_MODE = "off"
 PROFILES: tuple[str, ...] = ("core", "research", "creative", "max")
 DEFAULT_PROFILE = "core"
 
@@ -198,7 +201,11 @@ def effective_rotation(session_id: str = "") -> str:
 # ── 诊断 dump ────────────────────────────────────────────────────────────────
 
 def effective_dump(session_id: str = "") -> str:
-    """返回 ``on`` / ``first``（默认每会话首次）/ ``force``（每次）/ ``off``。"""
+    """返回 ``on`` / ``first`` / ``force``（每次）/ ``off``。
+
+    默认策略跟随会话模式：``off``（直通）下不写 dump；启用任一注入模式后默认每会话
+    首次写一份。会话覆盖（``/jailbreak dump on|off``）与 env 显式设置优先。
+    """
     if session_id:
         with _lock:
             override = _dumps.get(session_id)
@@ -209,7 +216,7 @@ def effective_dump(session_id: str = "") -> str:
         return "force"
     if env in _FALSEY:
         return "off"
-    return "first"
+    return "off" if effective_mode(session_id) == "off" else "first"
 
 
 def set_dump(session_id: str, enabled: bool) -> bool:

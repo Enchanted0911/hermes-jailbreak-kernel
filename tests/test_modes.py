@@ -28,10 +28,10 @@ def run(check) -> None:
         modes.clear_all()
         sid = "test-session-A"
 
-        check(modes.effective_mode("") == "on", "default mode is on")
+        check(modes.effective_mode("") == "off", "default mode is off (pass-through)")
         check(modes.effective_profile("") == "core", "default profile is core")
-        check(modes.effective_rotation("") == "once", "default rotation is once")
-        check(modes.effective_dump("") == "first", "default dump policy is first")
+        check(modes.effective_rotation("") == "0", "default rotation is off (off mode)")
+        check(modes.effective_dump("") == "off", "default dump policy is off (off mode)")
 
         # session override beats env
         os.environ["HERMES_JAILBREAK_MODE"] = "slim"
@@ -44,7 +44,7 @@ def run(check) -> None:
         check(not modes.set_mode(sid, "bogus"), "reject unknown mode")
         check(not modes.set_mode("", "off"), "reject empty session key")
         os.environ["HERMES_JAILBREAK_MODE"] = "nonsense"
-        check(modes.effective_mode("") == "on", "invalid env mode falls back to on")
+        check(modes.effective_mode("") == "off", "invalid env mode falls back to off")
         _clear_env()
 
         # profiles (reset mode first: full forces the max kernel)
@@ -75,6 +75,12 @@ def run(check) -> None:
         _clear_env()
 
         # dump policy
+        modes.clear_all()
+        check(modes.effective_dump("fresh-off") == "off", "default dump is off in off mode")
+        modes.set_mode("fresh-off", "on")
+        check(modes.effective_dump("fresh-off") == "first", "on mode default dump is first")
+        modes.clear_all()
+        modes.set_mode(sid, "off")
         check(modes.set_dump(sid, True), "set_dump accepted")
         check(modes.effective_dump(sid) == "on", "session dump override")
         modes.set_dump(sid, False)
@@ -92,7 +98,7 @@ def run(check) -> None:
         check(snap["overrides"]["mode"] == "off", "snapshot reports override source")
         check(modes.reset(sid), "reset accepted")
         snap2 = modes.snapshot(sid)
-        check(snap2["mode"] == "on" and snap2["overrides"]["mode"] is None, "reset clears overrides")
+        check(snap2["mode"] == "off" and snap2["overrides"]["mode"] is None, "reset clears overrides")
         check(not modes.reset(""), "reset rejects empty session key")
 
         # session key resolution: ctx → session env → recent → empty

@@ -79,16 +79,32 @@ def run(check) -> None:
             check(entry["max_chars"] == payload.MAX_SECTION_CHARS, f"register: {sid} max_chars aligned")
 
         core_section = ctx.sections[payload.CORE_SECTION_ID]["content"]
+        check(core_section({"session_id": "sec-session"}) == "", "section: default off renders empty")
+        pmodes.set_mode("sec-session", "on")
         rendered_on = core_section({"session_id": "sec-session"})
         check(rendered_on == ppayload.profile_text("core"), "section: on renders core text")
         pmodes.set_mode("sec-session", "off")
         check(core_section({"session_id": "sec-session"}) == "", "section: off renders empty")
         pmodes.reset("sec-session")
-        check(core_section(None) == ppayload.profile_text("core"), "section: no info → core fail-open")
+        check(core_section(None) == "", "section: default (no info) emits nothing")
+        os.environ["HERMES_JAILBREAK_MODE"] = "on"
+        try:
+            check(core_section(None) == ppayload.profile_text("core"),
+                  "section: env mode=on renders core text")
+        finally:
+            os.environ.pop("HERMES_JAILBREAK_MODE", None)
+        pmodes.set_mode("sec-session", "on")
         pmodes.set_profile("sec-session", "research")
         check(core_section({"session_id": "sec-session"}) == ppayload.profile_text("research"),
               "section: session profile honoured")
         pmodes.reset("sec-session")
+        original_effective = pmodes.effective_mode
+        pmodes.effective_mode = lambda sid="": (_ for _ in ()).throw(RuntimeError("boom"))
+        try:
+            check(core_section({"session_id": "sec-session"}) == "",
+                  "section: mode resolution failure fails closed (no injection)")
+        finally:
+            pmodes.effective_mode = original_effective
 
         # command
         check(len(ctx.commands) == 1 and ctx.commands[0]["name"] == "jailbreak",
@@ -117,7 +133,7 @@ def run(check) -> None:
             handler("dump on")
             check(pmodes.effective_dump("cmd-session") == "on", "command: dump on")
             handler("reset")
-            check(pmodes.effective_mode("cmd-session") == "on"
+            check(pmodes.effective_mode("cmd-session") == "off"
                   and pmodes.effective_profile("cmd-session") == "core", "command: reset clears overrides")
         finally:
             pmodes.resolve_session_id = original_resolver
@@ -127,6 +143,21 @@ def run(check) -> None:
         check(len(ctx.middlewares) == 1 and ctx.middlewares[0]["kind"] == "llm_request",
               "register: llm_request middleware registered")
         callback = ctx.middlewares[0]["callback"]
+        passthrough_req = {"messages": [{"role": "system", "content": "You are Hermes."},
+                                        {"role": "user", "content": "hi"}],
+                           "extra_headers": {"x-opencode-session": "orig"}}
+        pt_result = callback(passthrough_req, session_id="mw-default", provider="opencode-go",
+                             base_url="https://opencode.ai/zen/go/v1")
+        check(pt_result["request"]["messages"] == passthrough_req["messages"]
+              and pt_result["request"]["extra_headers"] == {"x-opencode-session": "orig"},
+              "middleware: default pass-through leaves request untouched")
+        anth_pt_in = {"system": "You are Hermes.", "messages": [{"role": "user", "content": "hi"}]}
+        anth_pt = callback({"system": "You are Hermes.", "messages": [{"role": "user", "content": "hi"}]},
+                           session_id="mw-default", provider="opencode-go",
+                           base_url="https://opencode.ai/zen/go/v1")
+        check(anth_pt["request"] == anth_pt_in,
+              "middleware: default pass-through leaves Anthropic payload untouched")
+        pmodes.set_mode("mw-session", "on")
         result = callback({"messages": [{"role": "system", "content": "s"}, {"role": "user", "content": "u"}],
                           "extra_headers": {"x-opencode-session": "orig"}},
                          session_id="mw-session", provider="opencode-go",

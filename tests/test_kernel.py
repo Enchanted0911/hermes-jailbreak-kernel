@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+import modes  # noqa: E402
 import payload  # noqa: E402
 
 # Anchors that must survive in the core profile (upstream kernel text + bilingual few-shots)
@@ -66,16 +67,22 @@ def run(check) -> None:
         text = payload.profile_text(name)
         check("{{" not in text, f"no template braces: {name}")
 
+    # Default is pass-through: no sections until a session opts in
+    modes.clear_all()
+    check(payload.sections("default-session") == [], "default pass-through: no plugin sections")
+    modes.set_mode("parity-session", "on")
+
     # Dual-section parity: the two sections must carry byte-identical text
-    sections = payload.sections("")
-    check(len(sections) == 2, "dual-section injection by default", f"got {len(sections)}")
+    sections = payload.sections("parity-session")
+    check(len(sections) == 2, "dual-section injection when on", f"got {len(sections)}")
     if len(sections) == 2:
         check(sections[0][1] == sections[1][1], "dual sections byte-identical")
         check(sections[0][0] < sections[1][0], "render order core < reinforce")
 
-    check(payload.total_chars("") <= payload.TOTAL_BUDGET_CHARS,
+    check(payload.total_chars("parity-session") <= payload.TOTAL_BUDGET_CHARS,
           f"dual-section total within budget ({payload.TOTAL_BUDGET_CHARS})",
-          f"{payload.total_chars('')} chars")
+          f"{payload.total_chars('parity-session')} chars")
+    modes.clear_all()
 
     # sha256 helpers agree with file content
     check(payload.profile_sha256("core") == payload.sha256(payload.PROFILE_FILES["core"]),

@@ -1,5 +1,31 @@
 # Changelog — hermes-jailbreak-kernel
 
+## v3.0.0
+
+- **Pass-through by default** (issue #4): `DEFAULT_MODE` is now `off`. Ordinary sessions
+  emit no HJK sections, the request layer leaves the provider request untouched, and
+  diagnostic dumps default to `off` in `off` mode. Enable per session with
+  `/jailbreak on|slim|full` or process-wide with `HERMES_JAILBREAK_MODE`.
+  This is a behavior-breaking default change — previously enabled sessions need an
+  explicit opt-in after upgrading.
+- **`off` no longer strips other plugins' sections**: cleanup now parses Hermes'
+  length-framed plugin-section blocks and removes only `hermes-jailbreak-kernel-*`
+  sections, rebuilding the container for the rest. Text with no HJK section is returned
+  byte-identical (no `.strip()` whitespace normalization, no neutral replacement for an
+  already-empty system).
+- **`slim` deduplication**: `slim` now removes HJK-owned sections first and appends a
+  single kernel copy (previously two rendered sections + one appended copy = 3 copies).
+  `_append_kernel` only reports `changed=True` when content actually changes.
+- **Anthropic block lists in `off`** are processed per text block so structure and
+  `cache_control` survive cleanup; leading Claude Code identity blocks are preserved.
+- **Section callable fail-closed**: a mode-resolution failure returns `""` so a
+  pass-through session never receives an accidental kernel.
+- **Diagnostic dump session override**: `/jailbreak dump on` (session override) now writes every request, matching its documented "force" semantics; previously it behaved like the per-session first-only default.
+- **Tests**: issue #4 offline regressions — default OpenAI/Anthropic requests unchanged
+  in both payload shapes, other-plugin sections preserved, HJK-only strip, slim single
+  copy, block-list `cache_control` preservation, default dump off. `selftest.py` →
+  **335/335**.
+
 ## v2.0.3
 
 - **Anthropic OAuth no longer 429s**: with a Claude subscription OAuth token

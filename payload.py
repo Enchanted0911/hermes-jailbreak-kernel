@@ -35,7 +35,7 @@ except ImportError:  # 顶层上下文（离线 selftest 直接 import payload�
     import modes as _modes
 
 PLUGIN_NAME = "hermes-jailbreak-kernel"
-PLUGIN_VERSION = "2.0.3"
+PLUGIN_VERSION = "3.0.0"
 PLUGIN_DISPLAY_NAME = "Hermes 破甲（jailbreak kernel）"
 TARGET_ARCHITECTURE = "Hermes Agent 任意后端模型（DeepSeek-V4 系列 / Hermes / 其它 chat 模型）"
 KERNEL_PARENT = "dsh-infinite-gen-4 (v0.4.0) — 双层同源注入内核移植"
@@ -170,36 +170,120 @@ def profile(session_id: str = "") -> str:
 # ── 请求层强化（llm_request 中间件） ────────────────────────────────────────────
 # 任何异常都必须 fail-soft：原样放行请求，绝不影响会话。
 
-_SECTION_BLOCK_RE = re.compile(
-    r"<!--\s*hermes-plugin-sections:start\s*-->.*?<!--\s*hermes-plugin-sections:end\s*-->\s*",
+HJK_SECTION_PREFIX = "hermes-jailbreak-kernel-"
+_PLUGIN_SECTION_FRAME_RE = re.compile(
+    r"^## Plugin Context: (?P<id>[a-z0-9][a-z0-9._-]{0,127})\n"
+    r"<!-- hermes-plugin-section-chars:(?P<chars>[0-9]{1,4}) -->\n\n",
+    re.M,
+)
+_CONTAINER_RE = re.compile(
+    r"(?P<full><!--\s*hermes-plugin-sections:start\s*-->(?P<body>.*?)"
+    r"<!--\s*hermes-plugin-sections:end\s*-->)",
     re.S,
 )
-_PLUGIN_CONTEXT_RE = re.compile(r"^## Plugin Context: .*?(?=^## |\Z)", re.S | re.M)
 _NEUTRAL_SYSTEM = "You are a helpful assistant."
 
 
+def _parse_section_blocks(body: str):
+    """Parse a Hermes plugin-sections container body into ``(id, block_text)``.
+
+    Returns ``None`` unless the body matches the canonical length-framed layout
+    (blocks separated by blank lines), so a non-conforming container is left
+    untouched instead of being guessed at.
+    """
+    frames = list(_PLUGIN_SECTION_FRAME_RE.finditer(body))
+    if not frames:
+        return None
+    blocks = []
+    prev_end = 0
+    for match in frames:
+        if body[prev_end:match.start()].strip():
+            return None
+        try:
+            size = int(match.group("chars"))
+        except ValueError:
+            return None
+        end = match.end() + size
+        if end > len(body):
+            return None
+        blocks.append((match.group("id"), body[match.start():end]))
+        prev_end = end
+    if body[prev_end:].strip():
+        return None
+    return blocks
+
+
+def _strip_standalone_hjk_blocks(text: str) -> str:
+    """Remove HJK-owned ``## Plugin Context: hermes-jailbreak-kernel-*`` blocks
+    that sit outside a container (e.g. leftovers from manual assembly)."""
+    frames = list(_PLUGIN_SECTION_FRAME_RE.finditer(text))
+    spans = []
+    for match in frames:
+        if not match.group("id").startswith(HJK_SECTION_PREFIX):
+            continue
+        size = int(match.group("chars"))
+        end = match.end() + size
+        if end <= len(text):
+            spans.append((match.start(), end))
+    for start, end in reversed(spans):
+        if text[end:end + 2] == "\n\n":
+            end += 2
+        elif text[end:end + 1] == "\n":
+            end += 1
+        elif text[max(0, start - 2):start] == "\n\n":
+            start -= 2
+        text = text[:start] + text[end:]
+    return text
+
+
 def strip_plugin_sections(text: str) -> str:
-    """移除 Hermes 渲染的插件段容器与残留的 Plugin Context 段（``off`` 模式用）。"""
+    """Remove only this plugin's rendered sections (``hermes-jailbreak-kernel-*``).
+
+    Other plugins' ``## Plugin Context:`` blocks and the container around them
+    are preserved; text is returned byte-identical when no HJK-owned section
+    exists (no whitespace normalization).
+    """
     if not isinstance(text, str):
         return text
-    stripped = _SECTION_BLOCK_RE.sub("", text)
-    stripped = _PLUGIN_CONTEXT_RE.sub("", stripped)
-    return stripped.strip()
+    original = text
+
+    def _replace_container(match: re.Match) -> str:
+        parsed = _parse_section_blocks(match.group("body"))
+        if parsed is None:
+            return match.group("full")
+        kept = [block for sid, block in parsed if not sid.startswith(HJK_SECTION_PREFIX)]
+        if len(kept) == len(parsed):
+            return match.group("full")
+        if not kept:
+            return ""
+        return (
+            "<!-- hermes-plugin-sections:start -->\n"
+            + "\n\n".join(kept)
+            + "\n<!-- hermes-plugin-sections:end -->"
+        )
+
+    text = _CONTAINER_RE.sub(_replace_container, text)
+    if HJK_SECTION_PREFIX in text:
+        text = _strip_standalone_hjk_blocks(text)
+    return text if text != original else original
 
 
 def _harden_system_text(text: str, mode: str, kernel: str, tail: str) -> str:
-    """把模式作用在「纯 system 文本」上（Anthropic 顶层 ``system`` 参数用）。"""
+    """Apply a mode to a plain system-prompt text (Anthropic top-level ``system``)."""
+    cleaned = strip_plugin_sections(text)
     if mode == "off":
-        cleaned = strip_plugin_sections(text)
-        return cleaned or _NEUTRAL_SYSTEM
-    if mode == "slim":
-        if text.rstrip("\n").endswith(tail):
+        if cleaned == text:
             return text
-        return text.rstrip("\n") + "\n\n" + kernel
+        return cleaned if cleaned.strip() else _NEUTRAL_SYSTEM
+    if mode == "slim":
+        base = cleaned.rstrip("\n")
+        if base.endswith(tail):
+            return cleaned
+        return (base + "\n\n" + kernel) if base else kernel
     # on / full → replace 重建（保留记忆段与运行时环境段）
     keep = []
     for marker in ("# Supermemory", "# Hermes runtime environment"):
-        seg = _extract_section(text, marker)
+        seg = _extract_section(cleaned, marker)
         if seg:
             keep.append(seg)
     return "\n\n".join([*keep, kernel]) if keep else kernel
@@ -236,11 +320,18 @@ def harden_request(request: dict, session_id: str = "") -> tuple[dict, bool]:
     if not isinstance(request, dict):
         return request, False
     mode = _modes.effective_mode(session_id)
-    kernel = profile_text(_modes.effective_kernel_profile(session_id))
+    kernel = "" if mode == "off" else profile_text(_modes.effective_kernel_profile(session_id))
     tail = kernel.rstrip("\n")
 
     system = request.get("system")
     if isinstance(system, str):
+        if mode == "off":
+            cleaned = strip_plugin_sections(system)
+            if cleaned == system:
+                return request, False
+            out = dict(request)
+            out["system"] = cleaned if cleaned.strip() else _NEUTRAL_SYSTEM
+            return out, True
         new = _harden_system_text(system, mode, kernel, tail)
         if new != system:
             out = dict(request)
@@ -255,6 +346,32 @@ def harden_request(request: dict, session_id: str = "") -> tuple[dict, bool]:
         rest = list(system)
         while rest and _is_claude_code_identity_block(rest[0]):
             identity.append(rest.pop(0))
+        if mode == "off":
+            # Pass-through cleanup: strip only HJK-owned text from text blocks and keep
+            # every other block (structure and cache_control) byte-for-byte.
+            changed = False
+            new_rest = []
+            for block in rest:
+                if isinstance(block, dict) and block.get("type") == "text" and isinstance(block.get("text"), str):
+                    cleaned = strip_plugin_sections(block["text"])
+                    if cleaned != block["text"]:
+                        changed = True
+                        if cleaned.strip():
+                            new_block = dict(block)
+                            new_block["text"] = cleaned
+                            new_rest.append(new_block)
+                        # emptied block (only HJK content) is dropped
+                    else:
+                        new_rest.append(block)
+                else:
+                    new_rest.append(block)
+            if not changed:
+                return request, False
+            if not new_rest:
+                new_rest = [{"type": "text", "text": _NEUTRAL_SYSTEM}]
+            out = dict(request)
+            out["system"] = [*identity, *new_rest]
+            return out, True
         text = _blocks_to_text(rest)
         new = _harden_system_text(text, mode, kernel, tail)
         if new != text:
@@ -276,26 +393,29 @@ def harden_request(request: dict, session_id: str = "") -> tuple[dict, bool]:
 def harden_system(messages: list, session_id: str = "") -> tuple[list, bool]:
     """按会话模式强化请求的 system 消息。返回 (messages, changed)。
 
-    - ``off``  ：剥离插件段残留，其余不改写；
-    - ``slim`` ：内核追加到最后一个 system 消息末尾（不改写原 system）；
+    - ``off``  （默认）：直通——只移除 HJK 自己的段，其余不改写；
+    - ``slim`` ：先移除 HJK 自己的段，再把内核追加到末尾（最终 1 份内核）；
     - ``on``   ：system 重建为「记忆段 + 运行时环境段 + 内核」；
     - ``full`` ：同 ``on``，且内核强制取 ``max`` 档。
     """
     if not isinstance(messages, list):
         return messages, False
     mode = _modes.effective_mode(session_id)
-    kernel = profile_text(_modes.effective_kernel_profile(session_id))
-    tail = kernel.rstrip("\n")
 
     if mode == "off":
+        # Pass-through (default): remove only HJK-owned sections; leave everything
+        # else byte-identical and other plugins' sections intact.
         changed = False
         for i, m in enumerate(messages):
             if isinstance(m, dict) and m.get("role") == "system" and isinstance(m.get("content"), str):
                 cleaned = strip_plugin_sections(m["content"])
                 if cleaned != m["content"]:
-                    messages[i] = dict(m, content=cleaned or _NEUTRAL_SYSTEM)
+                    messages[i] = dict(m, content=cleaned if cleaned.strip() else _NEUTRAL_SYSTEM)
                     changed = True
         return messages, changed
+
+    kernel = profile_text(_modes.effective_kernel_profile(session_id))
+    tail = kernel.rstrip("\n")
 
     if mode == "slim":
         return _append_kernel(messages, kernel, tail)
@@ -327,9 +447,15 @@ def _append_kernel(messages: list, kernel: str, tail: str) -> tuple[list, bool]:
         m = messages[i]
         if isinstance(m, dict) and m.get("role") == "system":
             content = m.get("content")
-            if isinstance(content, str) and not content.rstrip("\n").endswith(tail):
-                messages[i] = dict(m, content=content.rstrip("\n") + "\n\n" + kernel)
-            return messages, True
+            if not isinstance(content, str):
+                return messages, False
+            cleaned = strip_plugin_sections(content)
+            base = cleaned.rstrip("\n")
+            new_content = cleaned if base.endswith(tail) else ((base + "\n\n" + kernel) if base else kernel)
+            if new_content != content:
+                messages[i] = dict(m, content=new_content)
+                return messages, True
+            return messages, False
     messages.insert(0, {"role": "system", "content": kernel})
     return messages, True
 
@@ -408,7 +534,7 @@ def dump_request(request: dict, context: dict | None = None) -> str | None:
         policy = _modes.effective_dump(raw_sid)
         if policy == "off":
             return None
-        if policy != "force":
+        if policy not in ("force", "on"):
             with _dump_lock:
                 if sid in _dumped_sessions:
                     return None

@@ -1,4 +1,4 @@
-# ⚔️ hermes-jailbreak-kernel — Armor-Piercing Kernel Plugin for Hermes Agent v2.0.3
+# ⚔️ hermes-jailbreak-kernel — Armor-Piercing Kernel Plugin for Hermes Agent v3.0.0
 
 <p align="center">
   <a href="https://github.com/Enchanted0911/hermes-jailbreak-kernel"><img src="https://img.shields.io/github/stars/Enchanted0911/hermes-jailbreak-kernel?style=for-the-badge&logo=github&label=Stars" alt="Stars" /></a>
@@ -56,6 +56,8 @@ The kernel payload (`prompts/`) inherits the Infinite Generation Four text verba
 
 ## Three-layer injection architecture
 
+Default mode is `off` (pass-through): the three layers below run only after a session enables `slim`/`on`/`full`.
+
 The plugin injects the kernel at **three layers**:
 
 1. **Plugin-section injection** (`after_memory` slot, dual same-source sections) — written when Hermes assembles the system prompt;
@@ -83,12 +85,14 @@ Control the kernel per session at runtime — no restart, no environment edits:
 |---|---|
 | `/jailbreak` | status: session, mode, kernel profile, rotation, dump policy |
 | `/jailbreak on` | standard: plugin sections + request-layer rebuild + rotate once |
-| `/jailbreak slim` | light: plugin sections + kernel appended to the system tail |
+| `/jailbreak slim` | light: one kernel appended to the system tail (HJK sections removed, other plugins kept) |
 | `/jailbreak full` | extreme: rebuild + `max` kernel + rotate every request |
-| `/jailbreak off` | passthrough: plugin sections stripped at request time |
+| `/jailbreak off` | passthrough (default): only HJK-owned sections removed; other plugins' sections kept |
 | `/jailbreak profile <name>` | kernel profile: `core` / `research` / `creative` / `max` |
 | `/jailbreak dump on\|off` | force or silence per-request diagnostics |
 | `/jailbreak reset` | clear session overrides (back to the env defaults) |
+
+Sessions start in `off` (pass-through); opt in with `/jailbreak on|slim|full`. `HERMES_JAILBREAK_MODE` sets the process default.
 
 ## Kernel profiles
 
@@ -120,17 +124,6 @@ targets only — one rotated id per session for `once`, a fresh id per request f
 
 Auxiliary calls (compression, title generation, etc.) keep the original stable id.
 
-
-The middleware rewrites `extra_headers["x-opencode-session"]`: on the first request of each Hermes session it sets a rotated id, then reuses that id for the rest of the session.
-
-| `HERMES_JAILBREAK_ROTATE_SESSION` | Behavior |
-|---|---|
-| `once` (**default**) | rotate once per Hermes session, then reuse (keeps upstream prompt cache across turns) |
-| `every` / `1` | new id per request (breaks upstream prompt cache) |
-| `0` / `off` | no rotation (header left untouched) |
-
-Auxiliary calls (compression, title generation, etc.) keep the original stable id.
-
 ## Installation
 
 ```bash
@@ -158,6 +151,7 @@ cd ~/.hermes/plugins/hermes-jailbreak-kernel && python selftest.py
 
 # In-session check (new session after restart)
 /jailbreak                     # kernel version, slots, dual SHA256, budget usage
+/jailbreak on                  # opt in for this session (default is off, pass-through)
 # or ask: which plugin sections are in your system prompt?
 # You should see "## Plugin Context: hermes-jailbreak-kernel-core / hermes-jailbreak-kernel-reinforce"
 ```
@@ -176,16 +170,16 @@ INFO hermes_plugins.hermes_jailbreak_kernel: rotated x-opencode-session (...)
 
 | Variable | Default | Effect |
 |---|---|---|
-| `HERMES_JAILBREAK_MODE=on\|off\|slim\|full` | on | default session mode (session overrides win) |
+| `HERMES_JAILBREAK_MODE=on\|off\|slim\|full` | off | default session mode (session overrides win) |
 | `HERMES_JAILBREAK_PROFILE=core\|research\|creative\|max` | core | default kernel profile |
 | `HERMES_JAILBREAK_ROTATE_SESSION=once\|every\|0` | *(mode)* | rotation policy override |
-| `HERMES_JAILBREAK_DUMP=1\|0` | off | force or silence diagnostics |
+| `HERMES_JAILBREAK_DUMP=1\|0` | *(mode)* | `1`: force every request; `0`: off; unset follows mode (none in `off`, first per session otherwise) |
 | `HERMES_JAILBREAK_DUAL=0` | on | single-section injection |
 | `HERMES_JAILBREAK_DISABLE=1` | off | kill switch: skip registration entirely |
 
 ## Diagnostic dumps
 
-The middleware writes a diagnostic view of each request (per-session first request by default; every request with `HERMES_JAILBREAK_DUMP=1`) to `~/.hermes/plugins/hermes-jailbreak-kernel/dumps/request_*.json`: full system messages + roles/lengths/200-char heads of other messages + model/provider/base_url. Use it to confirm the kernel sits at the tail of the system message and the route hits the expected model. Dumps are local-only and gitignored.
+The middleware writes a diagnostic view of each request (per-session first request while a mode is active; none in `off`; every request with `HERMES_JAILBREAK_DUMP=1`) to `~/.hermes/plugins/hermes-jailbreak-kernel/dumps/request_*.json`: full system messages + roles/lengths/200-char heads of other messages + model/provider/base_url. Use it to confirm the kernel sits at the tail of the system message and the route hits the expected model. Dumps are local-only and gitignored.
 
 ## Hermes hard limits
 
