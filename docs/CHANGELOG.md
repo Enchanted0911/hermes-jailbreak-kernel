@@ -1,5 +1,22 @@
 # Changelog — hermes-jailbreak-kernel
 
+## v3.0.1
+
+- **Fix replace-path section extraction (`on`/`full`)**: `_extract_section` previously
+  ended sections only at the next `##` heading. With a rendered plugin-section
+  container, the extracted `# Supermemory` block swallowed the container's opening
+  `<!-- hermes-plugin-sections:start -->` marker, leaving an orphan container marker
+  in the rebuilt system prompt. Without a plugin container (e.g. a session assembled
+  while in `off`, then switched to `on`/`full`), the memory block ran through the
+  `# Hermes runtime environment` section, which was then appended again as its own
+  kept section — producing two runtime-environment headers. The runtime-environment
+  block is now bounded by Hermes' explicit
+  `<!-- End Hermes runtime environment -->` marker, and memory extraction stops at
+  the next plugin container, runtime-environment heading, or `##` heading.
+- **Tests**: replace-path regressions cover both scenarios (with/without plugin
+  container) plus the Anthropic top-level system string path; `selftest.py` →
+  **341/341**.
+
 ## v3.0.0
 
 - **Pass-through by default** (issue #4): `DEFAULT_MODE` is now `off`. Ordinary sessions

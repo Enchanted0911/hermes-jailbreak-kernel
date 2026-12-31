@@ -332,6 +332,42 @@ def run(check) -> None:
         modes.clear_all()
         _clear_env()
 
+        # replace-path (on/full): section extraction must not swallow runtime env
+        # or leave orphan plugin-container markers
+        runtime_block = ("# Hermes runtime environment\n\nHost: test\n\n"
+                         "<!-- End Hermes runtime environment -->")
+        modes.set_mode("replace-scaffold", "full")
+        with_container = ("# Supermemory\nActive. Container: test.\n\n"
+                          + _container([_frame("hermes-jailbreak-kernel-core", "KERNEL TEXT")])
+                          + "\n\n" + runtime_block)
+        out_w, ch_w = payload.harden_system(
+            [{"role": "system", "content": with_container}, {"role": "user", "content": "hi"}],
+            "replace-scaffold")
+        text_w = _system_text(out_w)
+        check(ch_w and text_w.count("# Hermes runtime environment") == 1,
+              "replace: runtime env header once (plugin container present)")
+        check("<!-- hermes-plugin-sections:start -->" not in text_w,
+              "replace: no orphan plugin container marker")
+        check("# Supermemory" in text_w and "Host: test" in text_w,
+              "replace: memory + runtime env kept")
+        without_container = "# Supermemory\nActive. Container: test.\n\n" + runtime_block
+        out_n, ch_n = payload.harden_system(
+            [{"role": "system", "content": without_container}, {"role": "user", "content": "hi"}],
+            "replace-scaffold")
+        text_n = _system_text(out_n)
+        check(ch_n and text_n.count("# Hermes runtime environment") == 1,
+              "replace: runtime env header once (no plugin container)")
+        check(text_n.rstrip("\n").endswith(payload.profile_text("max").rstrip("\n")),
+              "replace: kernel at tail after memory/runtime extraction")
+        out_a, ch_a = payload.harden_request(
+            {"system": without_container, "messages": [{"role": "user", "content": "hi"}]},
+            "replace-scaffold")
+        check(ch_a and out_a["system"].count("# Hermes runtime environment") == 1
+              and out_a["system"].rstrip("\n").endswith(payload.profile_text("max").rstrip("\n")),
+              "replace anthropic: single runtime header + kernel at tail")
+        modes.clear_all()
+        _clear_env()
+
         # input guards
         check(payload.harden_system("not-a-list", sid) == ("not-a-list", False), "harden: bad input fail-soft")
         check(payload.harden_system(None, sid) == (None, False), "harden: None fail-soft")

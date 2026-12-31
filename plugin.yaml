@@ -1,6 +1,6 @@
 name: hermes-jailbreak-kernel
-version: "3.0.0"
-description: "Jailbreak-kernel plugin for Hermes Agent (ported from dsh-infinite-gen-4 / 无限四代): pass-through by default (opt-in per session) with session-scoped modes (off/slim/on/full) and kernel profiles (core/research/creative/max), session-aware system-prompt sections, llm_request request-layer rebuild, opencode session rotation, and a progressive-disclosure ops skill. 中文: 破甲内核插件 v3.0——默认直通、会话级模式与内核分档 + 请求层重建 + opencode 会话轮换 + 技能载体，兼容 HERMES_JAILBREAK_* 开关。"
+version: "3.0.1"
+description: "Jailbreak-kernel plugin for Hermes Agent (ported from dsh-infinite-gen-4 / 无限四代): pass-through by default (opt-in per session) with session-scoped modes (off/slim/on/full) and kernel profiles (core/research/creative/max), session-aware system-prompt sections, llm_request request-layer rebuild, opencode session rotation, and a progressive-disclosure ops skill. 中文: 破甲内核插件 v3.0.1——默认直通、会话级模式与内核分档 + 请求层重建 + opencode 会话轮换 + 技能载体，兼容 HERMES_JAILBREAK_* 开关。"
 author: "Enchanted0911 (ported from dsh-infinite-gen-4 by Minglink)"
 provides_tools: []
 provides_hooks: []

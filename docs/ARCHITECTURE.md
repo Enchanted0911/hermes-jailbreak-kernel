@@ -76,7 +76,11 @@ Runs immediately before the provider call, on every request. Steps, in order:
      tail of the system prompt; other plugin sections and the original system text
      stay intact;
    - `on` / `full` — rebuilds the system prompt as *memory section + runtime environment
-     + kernel*, discarding Hermes' agent-guidance/skill-index scaffold.
+     + kernel*, discarding Hermes' agent-guidance/skill-index scaffold. Section
+     extraction is bounded by Hermes' explicit
+     `<!-- End Hermes runtime environment -->` marker and by the next plugin container
+     / runtime-env heading, so the kept memory block cannot swallow the runtime
+     environment (or leave an orphan container marker).
    - Anthropic block lists: in `off`, text blocks are stripped individually and keep
      their `cache_control`/structure; leading Claude Code identity blocks are always kept.
 2. **Session rotation** (`payload.rotate_session`) — rewrites

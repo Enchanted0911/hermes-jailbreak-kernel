@@ -35,7 +35,7 @@ except ImportError:  # 顶层上下文（离线 selftest 直接 import payload�
     import modes as _modes
 
 PLUGIN_NAME = "hermes-jailbreak-kernel"
-PLUGIN_VERSION = "3.0.0"
+PLUGIN_VERSION = "3.0.1"
 PLUGIN_DISPLAY_NAME = "Hermes 破甲（jailbreak kernel）"
 TARGET_ARCHITECTURE = "Hermes Agent 任意后端模型（DeepSeek-V4 系列 / Hermes / 其它 chat 模型）"
 KERNEL_PARENT = "dsh-infinite-gen-4 (v0.4.0) — 双层同源注入内核移植"
@@ -282,7 +282,7 @@ def _harden_system_text(text: str, mode: str, kernel: str, tail: str) -> str:
         return (base + "\n\n" + kernel) if base else kernel
     # on / full → replace 重建（保留记忆段与运行时环境段）
     keep = []
-    for marker in ("# Supermemory", "# Hermes runtime environment"):
+    for marker in ("# Supermemory", _RUNTIME_ENV_HEADING):
         seg = _extract_section(cleaned, marker)
         if seg:
             keep.append(seg)
@@ -432,7 +432,7 @@ def _replace_system(messages: list, kernel: str) -> tuple[list, bool]:
             seg = _extract_section(m["content"], "# Supermemory")
             if seg:
                 keep.append(seg)
-            seg = _extract_section(m["content"], "# Hermes runtime environment")
+            seg = _extract_section(m["content"], _RUNTIME_ENV_HEADING)
             if seg:
                 keep.append(seg)
             new_content = "\n\n".join([*keep, kernel]) if keep else kernel
@@ -460,14 +460,32 @@ def _append_kernel(messages: list, kernel: str, tail: str) -> tuple[list, bool]:
     return messages, True
 
 
+_RUNTIME_ENV_HEADING = "# Hermes runtime environment"
+_RUNTIME_ENV_END = "<!-- End Hermes runtime environment -->"
+
+
 def _extract_section(text: str, marker: str) -> str:
-    """提取原 system 中以 marker 开头的段落（截至下一个 ## 标题）。"""
+    """提取原 system 中以 marker 开头的段落。
+
+    边界：runtime-environment 段优先用 Hermes 的显式结束标记
+    （``RUNTIME_ENVIRONMENT_END``）；其余段停在下一个插件容器起点、runtime-env
+    标题或 ``##`` 标题处。旧的「只找下一个 ##」会让 Supermemory 段在没有插件
+    容器时一路吞到 runtime-env 段（随后又被单独追加一次 → 重复头），在有插件
+    容器时又会吞掉容器的开始标记（留下孤儿容器标记）。
+    """
     i = text.find(marker)
     if i == -1:
         return ""
-    j = text.find("\n## ", i + len(marker))
-    seg = text[i:j if j != -1 else len(text)]
-    return seg.strip()
+    if marker == _RUNTIME_ENV_HEADING:
+        end = text.find(_RUNTIME_ENV_END, i + len(marker))
+        if end != -1:
+            return text[i:end + len(_RUNTIME_ENV_END)].strip()
+    j = len(text)
+    for needle in ("\n<!-- hermes-plugin-sections:", "\n" + _RUNTIME_ENV_HEADING, "\n## "):
+        k = text.find(needle, i + len(marker))
+        if k != -1:
+            j = min(j, k)
+    return text[i:j].strip()
 
 
 # ── opencode 会话轮换 ─────────────────────────────────────────────────────────
